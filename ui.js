@@ -17,8 +17,27 @@ const TYPE_NAMES = { IDEA: 'Идея', CODE: 'Код', DEBUG: 'Отладка', 
 const RAR_NAMES = { c: 'обычная', u: 'необычная', r: 'редкая', x: '' };
 const MEDAL_NAMES = { gold: 'Золото', silver: 'Серебро', bronze: 'Бронза' };
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-/* Телефон и планшет: касание сначала показывает карту, а не играет её */
-const touchMode = () => matchMedia('(max-width: 860px), (max-height: 500px), (pointer: coarse)').matches;
+/* Телефон узнаём сами, а не через @media: в режиме Chrome «Версия для ПК»
+   страница шириной 980px, и @media решает, что это компьютер. Тогда включаем
+   мобильный вид и увеличиваем его (--z) до нормального размера. */
+function detectDevice() {
+  const root = document.documentElement, w = root.clientWidth, h = window.innerHeight;
+  const touch = matchMedia('(pointer: coarse)').matches || (navigator.maxTouchPoints > 0 && !matchMedia('(any-pointer: fine)').matches);
+  const small = Math.min(screen.width, screen.height), long = Math.max(w, h) / Math.min(w, h);
+  const forced = touch && w > 860 && h > 500 && (small < 600 || long > 1.7);
+  let z = 1;
+  if (forced) {
+    const side = small >= 320 && small < 600 ? small : 400;         // ширина телефона в обычном режиме
+    z = Math.min(w, h) / (w < h ? side : Math.min(side, 380));
+  }
+  const phone = forced || w <= 860 || h <= 500;
+  root.classList.toggle('phone', phone);
+  root.classList.toggle('land', phone && w > h && h / z <= 500);
+  root.style.setProperty('--z', z);
+  document.body.style.zoom = z === 1 ? '' : z;
+  return phone || touch;
+}
+const touchMode = detectDevice;
 const clamp = v => Math.max(0, Math.min(100, v));
 const signed = n => (n >= 0 ? '+' : '−') + Math.abs(n);
 
@@ -459,7 +478,8 @@ document.addEventListener('keydown', e => {
   const map = { KeyA: ['tab', 0], KeyB: ['tab', 1], KeyC: ['tab', 2], KeyQ: ['type'], KeyW: ['think'], KeyS: ['submit'], KeyE: ['end'], KeyD: ['dropMode'] }[e.code];
   if (map && (!UI.drop || ['dropMode', 'tab'].includes(map[0]))) act(map[0], map[1]);
 });
+detectDevice();
 render();
 /* Поворот телефона или смена размера окна */
 let wasTouch = touchMode();
-window.addEventListener('resize', () => { if (touchMode() !== wasTouch) { wasTouch = !wasTouch; render(); } });
+window.addEventListener('resize', () => { const now = detectDevice(); if (now !== wasTouch) { wasTouch = now; render(); } });
