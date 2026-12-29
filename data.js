@@ -32,6 +32,8 @@ const META = {
   officialHeal: 10,
   restHeal: 25,
   sleepHeal: 22,
+  pushChance: [0, 0.45, 0.28, 0.14, 0.05],  // «пихать»: шанс при нехватке 1, 2, 3, 4 Tier
+  pushBug: 0.10,          // каждый баг снижает шанс пропихнуть
   fatigue: [0, 0, 0, 0, 1, 1, 2, 2, 3],  // усталость: потеря Менталки в конце каждого хода
   tierCooldown: 2,        // после награды «+1 Tier» она недоступна столько этапов
   firstAcHeal: 1,         // первый AC на задаче: немного Менталки и карта
@@ -118,6 +120,8 @@ const STYLES = {
               mods: { bossProgress: 0.15 }, extra: ['reduce'] },
   minimalist:{ name: 'Минималист',  desc: 'В стартовой колоде на 2 карты меньше: нужные приходят чаще.', unlock: 'minimal',
               mods: {}, extra: [], drop: ['brute', 'breath'] },
+  pusher:   { name: 'Пихатель',     desc: '+20% к шансу пропихнуть решение. В колоде «Оптимизация константы».', unlock: 'push10',
+              mods: { push: 0.20 }, extra: ['constopt'] },
   collector:{ name: 'Коллекционер', desc: 'Начинает со случайным артефактом, но максимум Менталки ниже на 15.', unlock: 'relics',
               mods: { maxMental: -15 }, extra: [], relic: 1 },
   legend:   { name: 'Легенда IOI',  desc: '+1 к Базовому Tier, лимит руки 9. В колоде «Озарение на доске».', unlock: 'ioi',
@@ -131,6 +135,23 @@ const TRAINING_FORMATS = {
             desc: 'Сабтаски на 1 Tier сложнее, а пороги рассчитаны на сильных участников. Зато за порог навыка — две награды разного вида.' },
   rest:   { name: 'Выходной', skip: true,
             desc: `Пропустить тур: +${25} Менталки и убрать одну карту из колоды. Наград не будет.` },
+};
+
+/* ---------- Таблица результатов ----------
+   Соперники вымышленные: ник собирается из двух половин. size — число участников */
+const STANDINGS = {
+  size: [24, 36, 48, 60, 30, 20, 80],
+  nickA: ['dp', 'segtree', 'lazy', 'turbo', 'silent', 'mega', 'greedy', 'binary', 'null', 'steppe', 'night', 'tl', 'random', 'fast', 'sleepy', 'brute', 'epic', 'log', 'stack', 'cactus', 'bitset', 'graph'],
+  nickB: ['batyr', 'enjoyer', 'panda', 'hacker', 'wizard', 'tulpar', 'coder', 'master', 'barys', 'hater', 'fan', 'monkey', 'ninja', 'bot', 'king', 'student', 'pro', 'ghost', 'gopher', 'cat'],
+  from: [
+    ['Школа №3', 'Школа №7', 'Школа №12', 'Гимназия', 'Лицей', 'Сельская школа'],
+    ['Северный район', 'Южный район', 'Центр', 'Заречье', 'Степной район', 'Лицей-интернат'],
+    ['Астана', 'Алматы', 'Шымкент', 'Актобе', 'Караганда', 'Атырау', 'Павлодар', 'Костанай', 'Тараз', 'Кызылорда'],
+    ['Казахстан', 'Узбекистан', 'Кыргызстан', 'Азербайджан', 'Грузия', 'Армения', 'Монголия', 'Болгария', 'Румыния', 'Сербия'],
+    ['Астана', 'Алматы', 'Шымкент', 'Актобе', 'Караганда', 'Атырау', 'Кызылорда'],
+    ['Астана', 'Алматы', 'Шымкент', 'Актобе', 'Караганда', 'Кызылорда'],
+    ['Китай', 'Япония', 'Корея', 'США', 'Польша', 'Румыния', 'Канада', 'Индия', 'Бразилия', 'Вьетнам', 'Иран', 'Турция', 'Германия', 'Италия', 'Сингапур', 'Узбекистан'],
+  ],
 };
 
 /* ---------- КАРТЫ ----------
@@ -147,6 +168,7 @@ const TRAINING_FORMATS = {
    fresh {tier,progress}              — бонус, если на задаче ещё нет AC
    late {min,tier,progress}           — бонус, если на задаче уже min AC
    debug, shield, noBugs, lose, nextFocus
+   push (бонус к шансу следующего пропихивания), pushSafe, pushFree: N, excludeFake: N
    heal, healPerHand, draw, focus, tourTier, permTier, revealTour,
    mental (потеря), addCurse, discardOne
    exhaust — раз за тур, once — раз за забег, global — не требует задачи   */
@@ -155,6 +177,9 @@ const CARDS = {
   analyze:   { name: 'Анализ ограничений', type: 'IDEA', rar: 'c', cost: 1, tier: 2, progress: 8, reveal: 1, desc: 'Раскрывает 1 тег задачи.' },
   samples:   { name: 'Разбор примеров вручную', type: 'IDEA', rar: 'c', cost: 1, tier: 1, progress: 6, reveal: 1, draw: 1, desc: 'Раскрывает 1 тег и добирает карту.' },
   reduce:    { name: 'Сведение к известной задаче', type: 'IDEA', rar: 'u', cost: 2, tier: 4, progress: 20, reveal: 'all', desc: 'Раскрывает все теги задачи.' },
+  counter:   { name: 'Контрпример', type: 'IDEA', rar: 'u', cost: 1, tier: 3, progress: 10, excludeFake: 2, desc: 'Исключает 2 ложных тега.' },
+  clar:      { name: 'Вопрос жюри', type: 'IDEA', rar: 'c', cost: 0, tier: 1, progress: 4, excludeFake: 1, exhaust: true, desc: 'Исключает 1 ложный тег. Ответ жюри: «Без комментариев».' },
+  jurytests: { name: 'Угадать тесты жюри', type: 'IDEA', rar: 'u', cost: 1, tier: 2, progress: 10, reveal: 1, push: 0.15, desc: 'Раскрывает 1 тег.' },
   /* --- IDEA: гипотезы --- */
   h_greedy:  { name: 'Жадная гипотеза', type: 'IDEA', rar: 'c', cost: 1, tier: 1, tag: 'greedy', hypothesis: true, hit: { tier: 3, progress: 30 }, miss: { progress: 6 } },
   h_binsearch:{ name: 'Бинпоиск по ответу', type: 'IDEA', rar: 'c', cost: 1, tier: 1, tag: 'binsearch', hypothesis: true, hit: { tier: 3, progress: 30 }, miss: { progress: 6 } },
@@ -189,7 +214,22 @@ const CARDS = {
   finisher:  { name: 'Дожать до сотки', type: 'CODE', rar: 'u', cost: 1, tier: 3, progress: 20, late: { min: 3, tier: 2, progress: 36 }, desc: 'Если на задаче уже 3+ AC: ещё +2 Tier и +36 прогресса.' },
   anneal:    { name: 'Имитация отжига', type: 'CODE', rar: 'r', cost: 2, tier: 3, progress: 70, bugs: 1, gamble: 8, desc: 'Ещё от 0 до 8 Tier — как остынет.' },
   bitset:    { name: 'Битсет', type: 'CODE', rar: 'u', cost: 2, tier: 4, progress: 72, exhaust: true, desc: 'Без багов.' },
+  hashing:   { name: 'Полиномиальный хеш', type: 'CODE', rar: 'u', cost: 1, tier: 4, progress: 36, bugs: 1, desc: 'Вероятность коллизии мала. Наверное.' },
+  /* --- CODE: пропихивание --- */
+  cutoffs:   { name: 'Отсечения в переборе', type: 'CODE', rar: 'c', cost: 1, tier: 2, progress: 20, push: 0.10 },
+  pragmas:   { name: 'Прагмы на удачу', type: 'CODE', rar: 'c', cost: 0, tier: 1, progress: 4, push: 0.20, exhaust: true },
+  constopt:  { name: 'Оптимизация константы', type: 'CODE', rar: 'u', cost: 1, tier: 2, progress: 26, push: 0.25 },
+  simd:      { name: 'Ручной SIMD', type: 'CODE', rar: 'r', cost: 2, tier: 4, progress: 66, bugs: 1, push: 0.40 },
+  sqrtdec:   { name: 'Корневая декомпозиция', type: 'CODE', rar: 'u', cost: 2, tier: 4, progress: 50, push: 0.20, tag: 'ds', tagBonus: { tier: 2, progress: 28 } },
   /* --- CODE: алгоритмы --- */
+  digitdp: { name: 'ДП по цифрам', type: 'CODE', rar: 'u', cost: 2, tier: 5, progress: 54, bugs: 1, tag: 'dp', tagBonus: { tier: 2, progress: 34 } },
+  euler: { name: 'Эйлеров обход', type: 'CODE', rar: 'u', cost: 2, tier: 5, progress: 54, bugs: 1, tag: 'trees', tagBonus: { tier: 2, progress: 34 } },
+  modinv: { name: 'Обратные по модулю', type: 'CODE', rar: 'u', cost: 2, tier: 5, progress: 54, bugs: 1, tag: 'math', tagBonus: { tier: 2, progress: 34 } },
+  exchange: { name: 'Перестановочный аргумент', type: 'CODE', rar: 'u', cost: 2, tier: 5, progress: 54, bugs: 1, tag: 'greedy', tagBonus: { tier: 2, progress: 34 } },
+  slope: { name: 'Slope trick', type: 'CODE', rar: 'r', cost: 2, tier: 6, progress: 58, bugs: 1, tag: 'greedy', tagBonus: { tier: 2, progress: 40 } },
+  cascade: { name: 'Дробный каскад', type: 'CODE', rar: 'r', cost: 2, tier: 6, progress: 58, bugs: 1, tag: 'binsearch', tagBonus: { tier: 2, progress: 40 } },
+  induction: { name: 'Построение по индукции', type: 'CODE', rar: 'r', cost: 2, tier: 6, progress: 58, bugs: 1, tag: 'constructive', tagBonus: { tier: 2, progress: 40 } },
+  dinic:     { name: 'Алгоритм Диница', type: 'CODE', rar: 'r', cost: 3, tier: 8, progress: 92, bugs: 2, tag: 'graphs', tagBonus: { tier: 2, progress: 50 } },
   bfs:       { name: 'BFS по клеткам', type: 'CODE', rar: 'c', cost: 1, tier: 3, progress: 24, tag: 'graphs', tagBonus: { tier: 2, progress: 16 } },
   dfs:       { name: 'Обход дерева', type: 'CODE', rar: 'c', cost: 1, tier: 3, progress: 24, tag: 'trees', tagBonus: { tier: 2, progress: 16 } },
   lowerbound:{ name: 'lower_bound', type: 'CODE', rar: 'c', cost: 1, tier: 3, progress: 24, tag: 'binsearch', tagBonus: { tier: 2, progress: 16 } },
@@ -218,6 +258,7 @@ const CARDS = {
   rollback:  { name: 'Откат к рабочей версии', type: 'DEBUG', rar: 'c', cost: 0, debug: 9, lose: 14, desc: 'Снимает все баги, но теряется 14 прогресса.' },
   bisect:    { name: 'git bisect', type: 'DEBUG', rar: 'c', cost: 1, debug: 2, progress: 8, desc: 'Снимает 2 бага.' },
   explain:   { name: 'Объяснить соседу', type: 'DEBUG', rar: 'u', cost: 0, debug: 1, heal: 3, exhaust: true, desc: 'Снимает 1 баг. +3 Менталки.' },
+  maxtest:   { name: 'Замер на макстесте', type: 'DEBUG', rar: 'u', cost: 1, debug: 1, progress: 6, push: 0.15, pushSafe: true, desc: 'Снимает 1 баг. Следующее неудачное пропихивание не ранит.' },
 
   /* --- STATE --- */
   breath:    { name: 'Глубокий вдох', type: 'STATE', rar: 'c', cost: 1, global: true, heal: 7, exhaust: true, desc: '+7 Менталки.' },
@@ -229,6 +270,9 @@ const CARDS = {
   editorial: { name: 'Разбор эдиториала', type: 'STATE', rar: 'r', cost: 2, global: true, permTier: 1, revealTour: true, once: true, desc: 'Навсегда +1 Базовый Tier. Раскрывает все теги тура. Карта исчезает.' },
   snack:     { name: 'Шоколадка из автомата', type: 'STATE', rar: 'c', cost: 0, global: true, heal: 3, draw: 1, exhaust: true, desc: '+3 Менталки и карта.' },
   nap:       { name: 'Сон на парте', type: 'STATE', rar: 'u', cost: 2, global: true, heal: 14, nextFocus: 1, exhaust: true, desc: '+14 Менталки. +1 Фокус на следующий ход.' },
+  stubborn:  { name: 'Упрямство', type: 'STATE', rar: 'u', cost: 1, global: true, pushFree: 3, draw: 1, exhaust: true, desc: 'Следующие 3 пропихивания не стоят Фокуса. Добрать карту.' },
+  washup:    { name: 'Выйти умыться', type: 'STATE', rar: 'c', cost: 1, global: true, heal: 5, draw: 1, exhaust: true, desc: '+5 Менталки и карта.' },
+  laststand: { name: 'Последний рывок', type: 'STATE', rar: 'r', cost: 0, global: true, focus: 3, mental: 8, exhaust: true, desc: '+3 Фокуса ценой 8 Менталки.' },
 
   /* --- CURSE --- */
   offbyone:  { name: 'Баг с индексацией (0/1)', type: 'CURSE', rar: 'x', cost: 1, global: true, desc: 'Пока в руке, карты CODE дают +1 баг. Сыграть — убрать навсегда.' },
@@ -246,7 +290,7 @@ const ARTIFACTS = {
   monitor:  { name: 'Второй монитор', icon: '🖥️', desc: 'Лимит руки 10, старт тура с 6 картами.', mods: { handLimit: 2, startHand: 1 } },
   notebook: { name: 'Тетрадь со сборов', icon: '📓', desc: 'Пороги навыка и артефакта ниже на 12%.', mods: { rewardThr: -0.12 } },
   thermos:  { name: 'Термос с чаем', icon: '🍵', desc: 'Переносит 1 неизрасходованный Фокус на следующий ход.', mods: { carryFocus: 1 } },
-  o3:       { name: '#pragma GCC optimize("O3")', icon: '⚡', desc: '45% шанс превратить TLE в AC.', mods: { tleSave: 0.45 } },
+  o3:       { name: '#pragma GCC optimize("O3")', icon: '⚡', desc: '45% шанс превратить TLE в AC при Submit. +10% к шансу пропихнуть.', mods: { tleSave: 0.45, push: 0.10 } },
   fastio:   { name: 'Шаблон Fast I/O', icon: '⏩', desc: 'Первая карта каждого тура дешевле на 1.', mods: { firstDiscount: 1 } },
   duck:     { name: 'Резиновая уточка', icon: '🦆', desc: 'Раз за тур блокирует урон от проваленного Submit.', mods: { blockFail: 1 } },
   chat:     { name: 'Чат олимпиадников', icon: '💬', desc: 'Показывает скрытый порог с точностью ±20. Менталка после каждого этапа +3.', mods: { thrRange: 1, stageHeal: 3 } },
@@ -266,6 +310,7 @@ const ARTIFACTS = {
   watch:    { name: 'Спортивные часы', icon: '⌚', desc: 'Усталость каждого хода меньше на 1.', mods: { fatigue: -1 } },
   badge:    { name: 'Бейдж участника', icon: '🪪', desc: '+2 Фокуса на первом ходу каждого дня официальной олимпиады.', mods: { officialFocus: 2 } },
   hypnotes: { name: 'Блокнот гипотез', icon: '🔎', desc: 'У новых задач на 1 подозреваемый тег меньше.', mods: { suspects: -1 } },
+  server:   { name: 'Быстрый сервер жюри', icon: '🚀', desc: '+15% к шансу пропихнуть.', mods: { push: 0.15 } },
   backpack: { name: 'Большой рюкзак', icon: '🎒', desc: 'Лимит руки +1. Первый сброс карты за ход добирает новую.', mods: { handLimit: 1, discardDraw: 1 } },
 };
 
@@ -378,6 +423,7 @@ const ACHIEVEMENTS = {
   comeback:  { group: 'path', name: 'Король камбэков', desc: 'Пройти олимпиаду после проваленного первого дня.' },
   edge:      { group: 'path', name: 'На морально-волевых', desc: 'Пройти олимпиаду с Менталкой не выше 15.' },
   lastturn:  { group: 'path', name: 'На последней минуте', desc: 'Набрать проходной на последнем ходу последнего дня.' },
+  first:     { group: 'path', name: 'Первая строчка', desc: 'Занять 1-е место в таблице официальной олимпиады.' },
   gold3:     { group: 'path', name: 'Золотая серия', desc: 'Три золота за один забег.' },
 
   hundred:   { group: 'skill', name: 'Сотка в зачёт!', desc: 'Набрать 100 баллов за одну задачу.' },
@@ -394,6 +440,8 @@ const ACHIEVEMENTS = {
   trio:      { group: 'risk', name: 'Ясновидящий', desc: 'Три верные гипотезы за один тур.' },
   gamble:    { group: 'risk', name: 'Пан или пропал', desc: 'Получить AC при шансе провала 60% и выше.' },
   shield:    { group: 'risk', name: 'Стресс не прошёл зря', desc: 'Стресс-тест спас посылку от WA.' },
+  push1:     { group: 'risk', name: 'Запихал!', desc: 'Пропихнуть сабтаск, на который не хватало Tier.' },
+  pushgap:   { group: 'risk', name: 'Законы асимптотики не писаны', desc: 'Пропихнуть сабтаск, до которого не хватало 3 Tier и больше.' },
   burnout:   { group: 'risk', name: 'Выгорание', desc: 'Закончить забег с нулевой Менталкой.' },
   zero:      { group: 'risk', name: 'Бывает', desc: 'Закончить тур с нулём баллов.' },
 
@@ -409,6 +457,7 @@ const ACHIEVEMENTS = {
   runs10:    { group: 'total', name: 'Ещё один забег', desc: 'Начать 10 забегов.', total: 'runs', n: 10 },
   ac100:     { group: 'total', name: 'Сотня зелёных', desc: 'Сдать 100 сабтасков.', total: 'ac', n: 100 },
   ac1000:    { group: 'total', name: 'Тысяча зелёных', desc: 'Сдать 1000 сабтасков.', total: 'ac', n: 1000 },
+  push10:    { group: 'total', name: 'Мастер пропихивания', desc: 'Пропихнуть 10 сабтасков.', total: 'pushes', n: 10 },
   hits50:    { group: 'total', name: 'Нюх на теги', desc: 'Угадать 50 гипотез.', total: 'hits', n: 50 },
   styles3:   { group: 'total', name: 'Универсал', desc: 'Пройти Районку тремя разными классами.', total: 'styles', n: 3 },
   styles8:   { group: 'total', name: 'Человек-команда', desc: 'Пройти Районку восемью разными классами.', total: 'styles', n: 8 },

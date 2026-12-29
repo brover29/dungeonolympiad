@@ -30,7 +30,7 @@ const lerpTable = (table, x) => {
 /* ---------- Пассивки боссов ---------- */
 const BOSS_PASSIVES = {
   interactive: { name: 'Интерактивка', desc: 'Карты DEBUG снимают на 1 баг меньше (минимум 1).', debugPenalty: 1 },
-  tl:          { name: 'Жёсткий TL 1.0s', desc: 'Карты CODE без раскрытого совпадения тега дают на 30% меньше прогресса.', codeMul: 0.7 },
+  tl:          { name: 'Жёсткий TL 1.0s', desc: 'Карты CODE без раскрытого совпадения тега дают на 30% меньше прогресса. Пропихнуть труднее на 15%.', codeMul: 0.7, pushPenalty: 0.15 },
   heavy:       { name: 'Тяжёлая реализация', desc: 'Если в этот ход вы играли сюда карты или набирали код, в конце хода +1 баг.', endTurnBug: 1 },
   corner:      { name: 'Хитрые крайние случаи', desc: 'Проваленный Submit наносит на 6 урона больше.', failDamage: 6 },
   antihash:    { name: 'Антихеш-тесты', desc: 'Каждый баг повышает шанс провала ещё на 10%.', bugChance: 0.10 },
@@ -126,6 +126,16 @@ function failDamage(run, task, verdict) {
   if (verdict === 'TLE' && run.mods.strict) d += 5;
   d += 4 * run.tour.hand.filter(u => cardOf(run, u).id === 'impostor').length;
   return Math.max(1, d);
+}
+/* ---------- «Пихать»: кода хватает, а Tier — нет ---------- */
+const pushTarget = (run, task) => {
+  const open = computeOpenTier(run, task);
+  return task.subs.find(s => !s.ac && s.tier > open && s.need <= task.progress && s.tier - open < META.pushChance.length) || null;
+};
+function pushChance(run, task, sub) {
+  const base = META.pushChance[sub.tier - computeOpenTier(run, task)] || 0;
+  const c = base + (task.push || 0) + modSum(run, 'push') - task.bugs * META.pushBug - passive(task, 'pushPenalty');
+  return Math.max(0.02, Math.min(0.9, c));
 }
 const taskScore = task => task.subs.reduce((a, s) => a + (s.ac ? s.pts : 0), 0);
 const tourScore = tasks => tasks.reduce((a, t) => a + taskScore(t), 0);
@@ -239,6 +249,39 @@ function computeThresholds(run, idx, tours, formatThr, tierShift) {
   const skill = Math.max(pass + 1, Math.round(Math.min(cap * 0.92, e * THRESHOLDS.skill * mul * r)));
   const artifact = Math.max(skill + 1, Math.round(Math.min(cap * 0.97, e * THRESHOLDS.artifact * mul * r)));
   return { pass, skill, artifact, expected: Math.round(e) };
+}
+
+/* ---------- Таблица результатов олимпиады ----------
+   Соперники набирают баллы на тех же задачах и сабтасках, медали — по тем же порогам.
+   Свой генератор, чтобы таблица не влияла на удачу забега. */
+function buildStandings(run, band) {
+  const s = run.stage, thr = s.thr, h = { rng: (run.seed ^ Math.imul(run.stageIdx + 1, 0x9E3779B1)) | 0 };
+  const max = s.tours.length * 300, rows = [], used = new Set();
+  while (rows.length < STANDINGS.size[band] - 1) {
+    let nick = `${rPick(h, STANDINGS.nickA)}_${rPick(h, STANDINGS.nickB)}`;
+    if (used.has(nick)) nick += rInt(h, 2, 99);
+    if (used.has(nick)) continue;
+    used.add(nick);
+    const gauss = (rngNext(h) + rngNext(h) + rngNext(h) + rngNext(h) - 2) * 1.73;   // примерно нормальное
+    let left = Math.max(0, Math.min(max * 0.99, thr.pass * (0.86 + 0.4 * gauss)));
+    const tasks = s.tours.flat(), w = tasks.map((_, i) => [1.3, 1, 0.7][i % 3] * (0.6 + rngNext(h) * 0.8));
+    const pts = tasks.map((t, i) => {
+      const want = left * w[i] / w.slice(i).reduce((a, b) => a + b, 0);
+      let sum = 0, best = 0;
+      for (const x of t.subs) { sum += x.pts; if (Math.abs(sum - want) < Math.abs(best - want)) best = sum; }
+      left = Math.max(0, left - best);
+      return best;
+    });
+    rows.push({ n: nick, o: rPick(h, STANDINGS.from[band]), p: pts, t: pts.reduce((a, b) => a + b, 0) });
+  }
+  const mine = s.tours.flat().map(taskScore);
+  rows.push({ n: 'Вы', o: STYLES[run.style].name, p: mine, t: mine.reduce((a, b) => a + b, 0), me: true });
+  rows.sort((a, b) => b.t - a.t || (b.me ? 1 : 0) - (a.me ? 1 : 0));
+  rows.forEach((r, i) => {
+    r.r = i && rows[i - 1].t === r.t ? rows[i - 1].r : i + 1;                       // равные баллы — равное место
+    r.m = r.t >= thr.artifact ? 'gold' : r.t >= thr.skill ? 'silver' : r.t >= thr.pass ? 'bronze' : '';
+  });
+  return { title: '', days: s.tours.length, place: rows.find(r => r.me).r, size: rows.length, rows };
 }
 
 /* ---------- Награды ---------- */

@@ -50,6 +50,7 @@ function cardBase(id, up, short) {
   }
   if (d.tagBonus) bits.push(`Если раскрыт <b>#${d.tag}</b>: ещё +${d.tagBonus.tier} Tier и +${d.tagBonus.progress} прогресса.`);
   if (d.desc) bits.push(esc(d.desc));
+  if (d.push) bits.push(`Следующее пропихивание: +${Math.round(d.push * 100)}% к шансу.`);
   if (d.exhaust) bits.push('<i>Раз за тур.</i>');
   return bits.join(' ');
 }
@@ -95,6 +96,7 @@ function cardMini(run, inst, task) {
   if (p && !(d.type === 'DEBUG' && now.debug)) out.push(signed(p));
   if (now.debug) out.push(`<span class="ok">−${Math.min(9, now.debug)}б</span>`);
   if (now.bugs) out.push(`<span class="bad">+${now.bugs}б</span>`);
+  if (d.push) out.push(`<span class="psh">п+${Math.round(d.push * 100)}%</span>`);
   return out.join(' ');
 }
 function cardHTML(inst, o = {}) {
@@ -210,11 +212,17 @@ function tagChips(task) {
     return `<span class="tag ${c}">#${t}${c ? '' : '?'}</span>`;
   }).join('');
 }
+/* Кнопка «Пихать» стоит прямо в строке сабтаска */
+function pushButton(run, task, s) {
+  const off = run.tour.focus < Engine.pushCost();
+  return `<button class="push" data-act="push" ${off ? 'disabled' : ''} title="Клавиша P. Кода хватает, а Tier нет: можно попробовать запихать. Не зайдёт — TLE и урон Менталке">Пихать ${Math.round(pushChance(run, task, s) * 100)}% <small>${Engine.pushCost()} Ф<span class="lg">, −${failDamage(run, task, 'TLE')} при TLE</span></small></button>`;
+}
 function subRow(run, task, s, i) {
   const open = computeOpenTier(run, task), okT = s.tier <= open, okP = s.need <= task.progress;
   const p = s.ac ? 100 : clamp(task.progress / s.need * 100);
   const st = s.ac ? '<span class="v AC">AC</span>'
     : okT && okP ? `<span class="v ready">${s.last ? s.last + ', ещё раз' : '<span class="lg">готов к посылке</span><span class="sm">готов</span>'}</span>`
+    : s === pushTarget(run, task) ? pushButton(run, task, s)
     : `<span class="v wait"><span class="lg">${[!okT ? `нужен Tier ${s.tier}` : '', !okP ? `ещё ${s.need - task.progress} кода` : ''].filter(Boolean).join(', ')}</span><span class="sm">${[!okT ? 'мало Tier' : '', !okP ? `ещё ${s.need - task.progress}` : ''].filter(Boolean).join(', ')}</span></span>`;
   return `<tr class="${s.ac ? 'ac' : okT && okP ? 'rdy' : ''}"><td>${i + 1}</td><td><span class="tier ${okT || s.ac ? 'open' : ''}">T${s.tier}</span></td><td class="num">${s.pts}</td>
     <td class="pb"><div class="bar"><i style="width:${p}%"></i></div><small>${s.ac ? s.need : Math.min(task.progress, s.need)}/${s.need}</small></td><td>${st}</td></tr>`;
@@ -250,7 +258,7 @@ function screenTour() {
         ${task.boss ? `<p class="bossline">${BOSS_PASSIVES[task.boss].desc}</p>` : ''}
         <div class="meta"><div class="tags"><span class="lbl">Тегов: ${task.tags.length}. Подозреваемые:</span>${tagChips(task)}</div>
         <div class="state"><span>Открыт <b class="tier open">T${computeOpenTier(r, task)}</b></span><span>Код <b>${task.progress}</b></span>
-          <span class="${task.bugs ? 'bad' : ''}">Багов <b>${task.bugs}</b></span>${task.shield ? '<span class="ok">защита от WA</span>' : ''}${task.noBugs ? `<span class="ok">без багов: ещё ${task.noBugs} CODE</span>` : ''}</div></div>
+          <span class="${task.bugs ? 'bad' : ''}">Багов <b>${task.bugs}</b></span>${task.shield ? '<span class="ok">защита от WA</span>' : ''}${task.push ? `<span class="psh">пихать +${Math.round(task.push * 100)}%</span>` : ''}${task.noBugs ? `<span class="ok">без багов: ещё ${task.noBugs} CODE</span>` : ''}</div></div>
       </div>
       <table class="subs"><thead><tr><th>#</th><th>Tier</th><th class="num">Баллы</th><th>Код</th><th>Статус</th></tr></thead><tbody>${task.subs.map((s, i) => subRow(r, task, s, i)).join('')}</tbody></table>
     </section>
@@ -299,6 +307,24 @@ function screenBetween() {
     </div></section></main>`;
 }
 
+/* ================= Таблица результатов ================= */
+function standingsTable(rows, days) {
+  const cell = v => `<td class="c-task num ${v === 100 ? 's-full' : v ? 's-part' : 's-zero'}">${v}</td>`;
+  const daySum = (p, d) => p.slice(d * 3, d * 3 + 3).reduce((a, b) => a + b, 0);
+  const D = Array.from({ length: days }, (_, d) => d);
+  return `<table class="stand"><thead><tr><th class="num">№</th><th>Участник</th>${D.map(d => ['A', 'B', 'C'].map(x => `<th class="c-task num">${days > 1 ? d + 1 : ''}${x}</th>`).join('')).join('')}${days > 1 ? D.map(d => `<th class="c-day num">День ${d + 1}</th>`).join('') : ''}<th class="num">Всего</th></tr></thead>
+    <tbody>${rows.map(r => r === null ? `<tr class="gap"><td colspan="99">…</td></tr>` : `<tr class="${r.me ? 'me' : ''}"><td class="num">${r.r}</td><td class="who"><span class="medal ${r.m || 'none'}"></span><b>${esc(r.n)}</b> <small>${esc(r.o)}</small></td>${r.p.map(cell).join('')}${days > 1 ? D.map(d => `<td class="c-day num">${daySum(r.p, d)}</td>`).join('') : ''}<td class="num total">${r.t}</td></tr>`).join('')}</tbody></table>`;
+}
+/* Кратко: тройка лидеров и соседи игрока */
+function standingsShort() {
+  const s = Engine.run.standings;
+  if (!s) return '';
+  const me = s.rows.findIndex(r => r.me), keep = new Set([0, 1, 2, me - 1, me, me + 1].filter(i => i >= 0 && i < s.rows.length));
+  const list = [];
+  [...keep].sort((a, b) => a - b).forEach((i, k, arr) => { if (k && i - arr[k - 1] > 1) list.push(null); list.push(s.rows[i]); });
+  return `<h3>Результаты: вы на ${s.place}-м месте из ${s.size}</h3>${standingsTable(list, s.days)}<button class="btn" data-act="modal" data-v="standings">Вся таблица</button>`;
+}
+
 /* ================= Награды ================= */
 function screenReward() {
   const r = Engine.run, w = r.reward, skill = w.total >= w.thr.skill, art = w.total >= w.thr.artifact;
@@ -310,7 +336,7 @@ function screenReward() {
     <h2>${w.medal ? `<span class="medal ${w.medal}"></span>${MEDAL_NAMES[w.medal]}: ` : ''}${w.total} баллов</h2>
     ${w.scores.length > 1 ? `<p class="dim">По дням: ${w.scores.join(' + ')}</p>` : ''}
     <ul class="thrlist">${w.official ? line(true, 'Проход', w.thr.pass) : ''}${line(skill, 'Навык', w.thr.skill)}${line(art, 'Артефакт', w.thr.artifact)}</ul>
-    ${w.official ? '<p>За проход олимпиады: +1 Базовый Tier.</p>' : ''}
+    ${w.official ? `<p>За проход олимпиады: +1 Базовый Tier.</p>${standingsShort()}` : ''}
     ${!skill ? '<p>В этот раз без наград. Следующий комплект может лечь лучше.</p>' : ''}
     ${canSkill ? `<h3>Награда за навык${w.skillPicks > 1 ? `: выберите ${w.skillPicks} разного вида` : ': выберите одну'}</h3>` : ''}
     ${free('tier') ? `<button class="opt wide" data-act="skillTier" ${r.tierCooldown ? 'disabled' : ''}><b>+1 Базовый Tier</b><span>${r.tierCooldown ? `Знания укладываются: станет доступно через этапов: ${r.tierCooldown}` : `Было ${r.base}, станет ${r.base + 1}. Потом ${META.tierCooldown} этапа недоступно.`}</span></button>` : ''}
@@ -328,7 +354,8 @@ function screenEnd() {
     ['Провалов Submit', s.fails], ['Гипотез верно / мимо', `${s.hits} / ${s.misses}`], ['Базовый Tier', computeBaseTier(r)], ['Карт в колоде', r.deck.length], ['Сид', r.seed]];
   return `<main class="page end"><section class="panel narrow ${win ? 'win' : ''}">
     <p class="kicker">${DIFFICULTIES[r.mode].name} · ${STYLES[r.style].name}</p><h1>${win ? 'Вы на пьедестале!' : 'Забег окончен'}</h1><p>${esc(r.reason)}</p>
-    ${r.medals.length ? `<div class="medals">${r.medals.map(m => `<div><span class="medal ${m.medal}"></span>${esc(MAIN_OLYMPIADS.find(o => o.id === m.id).name)}</div>`).join('')}</div>` : ''}
+    ${r.medals.length ? `<div class="medals">${r.medals.map(m => `<div><span class="medal ${m.medal}"></span>${esc(MAIN_OLYMPIADS.find(o => o.id === m.id).name)}${m.place ? `, ${m.place}-е место из ${m.size}` : ''}</div>`).join('')}</div>` : ''}
+    ${r.standings && Engine.stageDef().kind === 'official' && r.standings.title === Engine.stageDef().name ? standingsShort() : ''}
     <table class="stats">${rows.map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join('')}</table>
     ${r.artifacts.length ? `<div class="relics">${r.artifacts.map(relic).join('')}</div>` : ''}
     <div class="row"><button class="btn primary big" data-act="menu">В меню</button></div></section></main>`;
@@ -349,10 +376,11 @@ function modalHTML() {
   }
   const box = (title, body) => `<div class="veil" data-act="close"><div class="modal" role="dialog" aria-modal="true"><h2>${title}</h2>${body}<div class="row"><button class="btn primary" data-act="close">Закрыть</button></div></div></div>`;
   if (UI.modal === 'ach') return box(`Достижения: ${Object.keys(ACHIEVEMENTS).filter(k => Engine.ach[k]).length} из ${Object.keys(ACHIEVEMENTS).length}`, achievementsHTML());
+  if (UI.modal === 'standings' && r && r.standings) return box(`${esc(r.standings.title)}: результаты`, standingsTable(r.standings.rows, r.standings.days));
   if (UI.modal === 'relics' && r) return box('Артефакты', `<div class="relic-list">${r.artifacts.map(a => `<div><span>${ARTIFACTS[a].icon}</span><p><b>${esc(ARTIFACTS[a].name)}</b><br>${esc(ARTIFACTS[a].desc)}</p></div>`).join('')}</div>`);
   if (UI.modal === 'more' && r) {
     const b = (act, v, t) => `<button class="btn big" data-act="${act}" data-v="${v}">${t}</button>`;
-    return box(esc(Engine.stageDef().name), `<div class="more">${b('modal', 'deck', `Колода (${r.deck.length})`)}${r.artifacts.length ? b('modal', 'relics', `Артефакты (${r.artifacts.length})`) : ''}${b('modal', 'ach', 'Достижения')}${b('modal', 'help', 'Правила')}${b('menu', '', 'Сохранить и выйти в меню')}</div>`);
+    return box(esc(Engine.stageDef().name), `<div class="more">${b('modal', 'deck', `Колода (${r.deck.length})`)}${r.artifacts.length ? b('modal', 'relics', `Артефакты (${r.artifacts.length})`) : ''}${r.standings ? b('modal', 'standings', 'Последняя таблица результатов') : ''}${b('modal', 'ach', 'Достижения')}${b('modal', 'help', 'Правила')}${b('menu', '', 'Сохранить и выйти в меню')}</div>`);
   }
   if (UI.modal === 'help') {
     return `<div class="veil" data-act="close"><div class="modal help" role="dialog" aria-modal="true"><h2>Как играть</h2>
@@ -361,12 +389,13 @@ function modalHTML() {
       <p><b>Tier</b> = Базовый Tier + Tier лучшей карты, сыгранной на задаче. <b>Код</b> накапливается от всех карт.</p>
       <p><b>Теги.</b> Под условием видны подозреваемые теги, среди них спрятаны все настоящие. Гипотеза раскрывает или исключает тег; если лишних не осталось, теги вычисляются сами. Раскрытый тег усиливает алгоритмы с этим тегом.</p>
       <p><b>Баги.</b> Каждый баг — ${META.bugChance * 100}% провала посылки. Провал бьёт по Менталке, зато находит один баг.</p>
+      <p><b>Пихать.</b> Если кода на сабтаск хватает, а Tier нет, можно рискнуть за 1 Фокус. Шанс: ${META.pushChance.slice(1).map((c, i) => `${Math.round(c * 100)}% при нехватке ${i + 1}`).join(', ')}. Баги его снижают, некоторые карты повышают. Не зашло — TLE и урон Менталке.</p>
       <p><b>Ход.</b> ${META.focusPerTurn} Фокуса, рука не сбрасывается, каждый ход +1 карта. Первый AC на задаче тоже даёт карту. Без карт можно набирать код и думать. С 5-го хода копится усталость.</p>
       <p><b>Рука</b> вмещает ${META.handLimit} карт. Лишнее сбрасывайте кнопкой «Сбросить карты»: это бесплатно, карты вернутся, когда колода перетасуется. Проклятия снимаются только за 1 Фокус.</p>
       <p><b>Классы</b> открываются за достижения, их список есть в меню.</p>
       <p><b>Пороги.</b> Навык даёт выбор улучшения, артефакт — реликвию. Они считаются от сложности выпавшего комплекта.</p>
       <p><b>На телефоне</b> первое касание карты показывает подробности, второе играет её.</p>
-      <p><b>Клавиши.</b> 1–9 — карта, A / B / C — задача, Q — набрать код, W — подумать, D — сброс карт, S — Submit, E — конец хода.</p>
+      <p><b>Клавиши.</b> 1–9 — карта, A / B / C — задача, Q — набрать код, W — подумать, D — сброс карт, P — пихать, S — Submit, E — конец хода.</p>
       <div class="row"><button class="btn primary" data-act="close">Понятно</button></div></div></div>`;
   }
   return '';
@@ -446,7 +475,7 @@ const ACTIONS = {
   dropMode: () => { UI.sel = null; UI.drop = UI.drop ? null : new Set(); },
   dropToggle: v => { const u = +v; if (CARDS[cardOf(Engine.run, u).id].type === 'CURSE') return; UI.drop.has(u) ? UI.drop.delete(u) : UI.drop.add(u); },
   dropOk: () => { Engine.discard([...UI.drop]); UI.drop = null; }, dropOne: v => { UI.sel = null; Engine.discard([+v]); },
-  type: () => Engine.typeCode(), think: () => Engine.think(), submit: () => Engine.submit(),
+  type: () => Engine.typeCode(), think: () => Engine.think(), submit: () => Engine.submit(), push: () => Engine.push(),
   end: () => {
     if (Engine.unsentTasks().length && Engine.run.tour.turn === META.turnsPerTour && !UI.warnEnd) { UI.warnEnd = true; return 'keep'; }
     Engine.endTurn();
@@ -475,7 +504,7 @@ document.addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || UI.screen === 'menu' || UI.modal || !Engine.run || Engine.run.screen !== 'tour' || Engine.run.pick) return;
   const digit = /^Digit(\d)$/.exec(e.code);
   if (digit) { const u = Engine.run.tour.hand[(+digit[1] + 9) % 10]; if (u !== undefined) act(UI.drop ? 'dropToggle' : 'play', u); return; }
-  const map = { KeyA: ['tab', 0], KeyB: ['tab', 1], KeyC: ['tab', 2], KeyQ: ['type'], KeyW: ['think'], KeyS: ['submit'], KeyE: ['end'], KeyD: ['dropMode'] }[e.code];
+  const map = { KeyA: ['tab', 0], KeyB: ['tab', 1], KeyC: ['tab', 2], KeyQ: ['type'], KeyW: ['think'], KeyS: ['submit'], KeyE: ['end'], KeyD: ['dropMode'], KeyP: ['push'] }[e.code];
   if (map && (!UI.drop || ['dropMode', 'tab'].includes(map[0]))) act(map[0], map[1]);
 });
 detectDevice();

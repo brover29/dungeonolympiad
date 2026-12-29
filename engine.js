@@ -15,7 +15,7 @@ const Engine = {
   stages: [],
   fx: [],              // события для анимаций, интерфейс их вычитывает
   ach: Store.get(META.achKey, {}),
-  total: Object.assign({ runs: 0, ac: 0, hits: 0, styles: [] }, Store.get(META.totalKey, {})),
+  total: Object.assign({ runs: 0, ac: 0, hits: 0, pushes: 0, styles: [] }, Store.get(META.totalKey, {})),
 
   /* ================= Классы и накопительная статистика ================= */
   styleOpen(id) { const u = STYLES[id].unlock; return !u || !!this.ach[u]; },
@@ -278,6 +278,13 @@ const Engine = {
     task.bugs += imp.bugs;
     if (d.shield) task.shield = true;
     if (d.noBugs) task.noBugs = d.noBugs;
+    if (d.push) task.push = Math.min(0.6, (task.push || 0) + d.push);
+    if (d.pushSafe) task.pushSafe = true;
+    if (d.excludeFake) {
+      const fake = task.suspects.filter(x => !task.tags.includes(x) && !task.excluded.includes(x));
+      rShuffle(r, fake).slice(0, d.excludeFake).forEach(x => { task.excluded.push(x); this.log(`${task.name}: исключён #${x}`, 'idea'); });
+      this.deduce(task);
+    }
     if (d.reveal) this.revealTags(task, d.reveal);
     const after = computeOpenTier(r, task);
     this.log(`${d.name}: +${imp.progress} прогресса${after > before ? `, открыт Tier ${after}` : ''}${imp.bugs ? `, багов +${imp.bugs}` : ''}`);
@@ -291,6 +298,7 @@ const Engine = {
     if (d.healPerHand) this.heal(d.healPerHand * t.hand.length);
     if (d.focus) t.focus += d.focus;
     if (d.lowMental && r.mental - (d.heal || 0) < d.lowMental.below) { t.focus += d.lowMental.focus; this.heal(d.lowMental.heal); }
+    if (d.pushFree) t.pushFree = (t.pushFree || 0) + d.pushFree;
     if (d.nextFocus) t.nextFocus += d.nextFocus;
     if (d.tourTier) { t.tierBonus += d.tourTier; this.log(`Базовый Tier +${d.tourTier} до конца тура.`, 'idea'); }
     if (d.permTier) { r.base += d.permTier; this.log(`Базовый Tier навсегда +${d.permTier}.`, 'ok'); }
@@ -320,6 +328,63 @@ const Engine = {
     return true;
   },
 
+  /* ---- Общее для любого AC ---- */
+  accept(task, subs) {
+    subs.forEach(s => { s.ac = true; s.last = 'AC'; });
+    this.run.stats.ac += subs.length;
+    this.addTotal('ac', subs.length);
+    return subs.reduce((a, s) => a + s.pts, 0);
+  },
+  afterAccept(task, pts) {
+    const r = this.run;
+    if (!task.firstAc) { task.firstAc = true; this.heal(META.firstAcHeal + modSum(r, 'acHeal')); this.draw(1); }
+    if (taskScore(task) === 100) {
+      this.unlock('hundred');
+      if (task.coffin) this.unlock('coffin');
+      if (this.tasks().filter(x => taskScore(x) === 100).length >= 2) this.unlock('double');
+      this.fx.push({ type: 'confetti' });
+    }
+    this.checkThresholdFx(pts);
+  },
+
+  /* ---- «Пихать»: сдать сабтаск, на который не хватает Tier ---- */
+  pushCost() { return this.run.tour.pushFree > 0 ? 0 : 1; },
+  push() {
+    const r = this.run, t = r.tour;
+    if (r.screen !== 'tour' || r.pick || t.focus < this.pushCost()) return false;
+    const task = this.task(), sub = pushTarget(r, task);
+    if (!sub) return false;
+    const gap = sub.tier - computeOpenTier(r, task), ok = rngNext(r) < pushChance(r, task, sub);
+    t.focus -= this.pushCost();
+    if (t.pushFree > 0) t.pushFree--;
+    task.push = 0;
+    if (ok) {
+      const pts = this.accept(task, [sub]);
+      this.log(`${task.name}: запихал T${sub.tier}, +${pts} баллов`, 'ok');
+      this.fx.push({ type: 'ac', text: `Запихал!  +${pts}` });
+      this.unlock('push1');
+      if (gap >= 3) this.unlock('pushgap');
+      this.addTotal('pushes', 1);
+      this.afterAccept(task, pts);
+    } else {
+      sub.last = 'TLE';
+      t.fails++; r.stats.fails++;
+      if (task.pushSafe || t.blocks > 0) {
+        if (!task.pushSafe) t.blocks--;
+        this.log(`${task.name}: не зашло, но обошлось без потерь.`, 'warn');
+        this.fx.push({ type: 'tle', text: 'TLE, без потерь' });
+      } else {
+        const dmg = failDamage(r, task, 'TLE');
+        this.heal(-dmg);
+        this.log(`${task.name}: не зашло, TLE, −${dmg} Менталки.`, 'bad');
+        this.fx.push({ type: 'tle', text: `TLE  −${dmg}` });
+      }
+    }
+    task.pushSafe = false;
+    if (!this.checkDeath('Решение не зашло, а нервы кончились.')) this.save();
+    return true;
+  },
+
   /* ---- Submit Solution ---- */
   submit() {
     const r = this.run, t = r.tour;
@@ -335,23 +400,13 @@ const Engine = {
     }
     task.shield = false;
     if (verdict === 'AC') {
-      let pts = 0;
-      ready.forEach(s => { s.ac = true; s.last = 'AC'; pts += s.pts; });
-      r.stats.ac += ready.length;
-      this.addTotal('ac', ready.length);
+      const pts = this.accept(task, ready);
+      this.log(`${task.name}: Accepted, +${pts} баллов`, 'ok');
+      this.fx.push({ type: 'ac', text: `AC  +${pts}` });
       if (risk >= 0.6 - 1e-9) this.unlock('gamble');
       if (ready.length >= 5) this.unlock('five');
       if (pts === 100) this.unlock('oneshot');
-      this.log(`${task.name}: Accepted, +${pts} баллов`, 'ok');
-      this.fx.push({ type: 'ac', text: `AC  +${pts}` });
-      if (!task.firstAc) { task.firstAc = true; this.heal(META.firstAcHeal + modSum(r, 'acHeal')); this.draw(1); }
-      if (taskScore(task) === 100) {
-        this.unlock('hundred');
-        if (task.coffin) this.unlock('coffin');
-        if (this.tasks().filter(x => taskScore(x) === 100).length >= 2) this.unlock('double');
-        this.fx.push({ type: 'confetti' });
-      }
-      this.checkThresholdFx(pts);
+      this.afterAccept(task, pts);
     } else {
       ready.forEach(s => { s.last = verdict; });
       const found = passive(task, 'noFind') ? 0 : 1;
@@ -475,6 +530,11 @@ const Engine = {
     const r = this.run, s = r.stage, def = this.stageDef();
     const total = s.scores.reduce((a, b) => a + b, 0);
     const official = def.kind === 'official';
+    if (official) {
+      r.standings = buildStandings(r, def.band);
+      r.standings.title = def.name;
+      if (r.standings.place === 1) this.unlock('first');
+    }
     if (official && total < s.thr.pass) { this.gameOver(`${def.name}: ${total} баллов при проходном ${s.thr.pass}.`); return; }
     const skill = total >= s.thr.skill, artifact = total >= s.thr.artifact;
     const medal = !official ? null : artifact ? 'gold' : skill ? 'silver' : 'bronze';
@@ -485,7 +545,7 @@ const Engine = {
       if (['rayon', 'oblast', 'izho', 'ioi'].includes(def.olympiad)) this.unlock(def.olympiad);
       if (def.olympiad === 'rayon') this.addTotal('styles', r.style);
       if (r.deck.length <= 12) this.unlock('minimal');
-      r.medals.push({ id: def.olympiad, medal, total });
+      r.medals.push({ id: def.olympiad, medal, total, place: r.standings.place, size: r.standings.size });
       if (r.medals.filter(m => m.medal === 'gold').length >= 3) this.unlock('gold3');
       r.base += 1;
       this.fx.push({ type: 'medal', medal }, { type: 'confetti' });

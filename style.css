@@ -85,6 +85,15 @@ button:disabled { cursor: default; }
 .log time { display: inline-block; width: 18px; color: var(--dim); font-family: var(--mono); font-size: 12px; }
 .log .ok { color: var(--green); } .log .bad { color: var(--red); } .log .warn { color: var(--amber); } .log .idea { color: var(--violet); } .log .sys { color: var(--dim); }
 
+.psh { color: var(--violet); } .state .psh { font-weight: 600; }
+.push { background: #f1ebfa; border: 1px solid #a78bd0; color: #553a85; border-radius: 4px; padding: 0 9px; font-size: 13px; font-weight: 700; line-height: 20px; white-space: nowrap; } .push small { font-weight: 400; font-size: 12px; } .push:hover:not(:disabled) { background: #e3d7f5; } .push:disabled { background: #f1f3f5; border-color: var(--line); color: #75818c; }
+
+/* ---------- Таблица результатов ---------- */
+.stand { width: 100%; border-collapse: collapse; font-size: 13px; } .stand th { text-align: left; font-size: 12px; color: var(--dim); padding: 4px 6px; border-bottom: 1px solid var(--line); }
+.stand td { padding: 4px 6px; border-bottom: 1px solid var(--line2); } .stand .who small { color: var(--dim); margin-left: 4px; } .stand .medal { width: 13px; height: 13px; margin-right: 6px; vertical-align: -2px; box-shadow: none; } .medal.none { visibility: hidden; }
+.stand .total { font-weight: 700; } .stand .me td { background: var(--blue-l); } .stand .me td:first-child { box-shadow: inset 3px 0 0 var(--blue); } .stand .gap td { text-align: center; color: var(--dim); padding: 0; }
+.stand td.s-full { background: var(--green-l); color: var(--green); font-weight: 700; } .stand td.s-part { background: var(--amber-l); } .stand td.s-zero { color: var(--dim); } .c-day { display: none; }
+
 /* ---------- Артефакты ---------- */
 .relics { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; } .relics > div { display: flex; flex-wrap: wrap; gap: 6px; } .page .relics h3 { margin-right: 6px; }
 .relic { position: relative; background: #fff; border: 1px solid var(--line); border-radius: 4px; padding: 0; width: 34px; height: 34px; display: grid; place-items: center; font-size: 18px; }
@@ -205,6 +214,10 @@ kbd { margin-left: auto; font: 11px var(--mono); border: 1px solid var(--line); 
 .phone .pb .bar { width: calc(100% - 58px); }
 .phone .pb small { width: 55px; font-size: 11px; }
 .phone .v { font-size: 12px; }
+.phone .push { line-height: 30px; padding: 0 10px; }
+.phone .c-task { display: none; }
+.phone .c-day { display: table-cell; }
+.phone .stand .who small { display: block; margin-left: 19px; }
 .phone .log { flex: none; height: 150px; min-height: 0; }
 .phone .rtip { display: none !important; }
 .phone .dock { padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); }
