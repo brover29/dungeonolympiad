@@ -376,7 +376,7 @@ function modalHTML() {
   }
   const box = (title, body) => `<div class="veil" data-act="close"><div class="modal" role="dialog" aria-modal="true"><h2>${title}</h2>${body}<div class="row"><button class="btn primary" data-act="close">Закрыть</button></div></div></div>`;
   if (UI.modal === 'ach') return box(`Достижения: ${Object.keys(ACHIEVEMENTS).filter(k => Engine.ach[k]).length} из ${Object.keys(ACHIEVEMENTS).length}`, achievementsHTML());
-  if (UI.modal === 'standings' && r && r.standings) return box(`${esc(r.standings.title)}: результаты`, standingsTable(r.standings.rows, r.standings.days));
+  if (UI.modal === 'standings' && r && r.standings) return box(`${esc(r.standings.title)}: результаты`, standingsTable(r.standings.rows, r.standings.days) + '<p class="dim">Все соперники вымышлены.</p>');
   if (UI.modal === 'relics' && r) return box('Артефакты', `<div class="relic-list">${r.artifacts.map(a => `<div><span>${ARTIFACTS[a].icon}</span><p><b>${esc(ARTIFACTS[a].name)}</b><br>${esc(ARTIFACTS[a].desc)}</p></div>`).join('')}</div>`);
   if (UI.modal === 'more' && r) {
     const b = (act, v, t) => `<button class="btn big" data-act="${act}" data-v="${v}">${t}</button>`;

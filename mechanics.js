@@ -258,8 +258,8 @@ function buildStandings(run, band) {
   const s = run.stage, thr = s.thr, h = { rng: (run.seed ^ Math.imul(run.stageIdx + 1, 0x9E3779B1)) | 0 };
   const max = s.tours.length * 300, rows = [], used = new Set();
   while (rows.length < STANDINGS.size[band] - 1) {
-    let nick = `${rPick(h, STANDINGS.nickA)}_${rPick(h, STANDINGS.nickB)}`;
-    if (used.has(nick)) nick += rInt(h, 2, 99);
+    const from = rPick(h, STANDINGS.from[band]), abroad = STANDINGS.names[from];
+    const nick = `${rPick(h, abroad || STANDINGS.names['Казахстан'])} ${rPick(h, [...STANDINGS.letters])}.`;
     if (used.has(nick)) continue;
     used.add(nick);
     const gauss = (rngNext(h) + rngNext(h) + rngNext(h) + rngNext(h) - 2) * 1.73;   // примерно нормальное
@@ -272,7 +272,7 @@ function buildStandings(run, band) {
       left = Math.max(0, left - best);
       return best;
     });
-    rows.push({ n: nick, o: rPick(h, STANDINGS.from[band]), p: pts, t: pts.reduce((a, b) => a + b, 0) });
+    rows.push({ n: nick, o: abroad ? from : `${from}, ${rPick(h, STANDINGS.grades)} класс`, p: pts, t: pts.reduce((a, b) => a + b, 0) });
   }
   const mine = s.tours.flat().map(taskScore);
   rows.push({ n: 'Вы', o: STYLES[run.style].name, p: mine, t: mine.reduce((a, b) => a + b, 0), me: true });
