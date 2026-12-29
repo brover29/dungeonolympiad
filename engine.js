@@ -15,9 +15,21 @@ const Engine = {
   stages: [],
   fx: [],              // события для анимаций, интерфейс их вычитывает
   ach: Store.get(META.achKey, {}),
+  total: Object.assign({ runs: 0, ac: 0, hits: 0, styles: [] }, Store.get(META.totalKey, {})),
+
+  /* ================= Классы и накопительная статистика ================= */
+  styleOpen(id) { const u = STYLES[id].unlock; return !u || !!this.ach[u]; },
+  totalValue(key) { const v = this.total[key]; return Array.isArray(v) ? v.length : v; },
+  addTotal(key, v) {
+    if (Array.isArray(this.total[key])) { if (!this.total[key].includes(v)) this.total[key].push(v); }
+    else this.total[key] += v;
+    Store.set(META.totalKey, this.total);
+    for (const [id, a] of Object.entries(ACHIEVEMENTS)) if (a.total === key && this.totalValue(key) >= a.n) this.unlock(id);
+  },
 
   /* ================= Забег ================= */
   newRun({ mode = 'base', mods = {}, style = 'coder', seed } = {}) {
+    if (!this.styleOpen(style)) style = 'coder';
     const s = Number.isFinite(seed) ? seed >>> 0 : Math.floor(Math.random() * 1e9);
     const mental = DIFFICULTIES[mode].mental;
     this.run = {
@@ -25,10 +37,15 @@ const Engine = {
       stageIdx: 0, base: META.startBaseTier, mental, maxMental: mental,
       deck: [], nextUid: 1, artifacts: [], medals: [], log: [],
       stage: null, tour: null, reward: null, event: null, pick: null, nextDayFocus: 0, tierCooldown: 0, lastEvent: -1,
-      stats: { score: 0, tours: 0, cards: 0, ac: 0, fails: 0, hits: 0, misses: 0, best: 0 },
+      stats: { score: 0, tours: 0, cards: 0, ac: 0, fails: 0, hits: 0, misses: 0, best: 0, discards: 0, curses: 0 },
     };
     this.stages = buildStagesList(mode);
-    [...STARTER_DECK, ...STYLES[style].extra].forEach(id => this.addCard(id));
+    const st = STYLES[style], deck = STARTER_DECK.slice();
+    (st.drop || []).forEach(id => deck.splice(deck.indexOf(id), 1));
+    [...deck, ...st.extra].forEach(id => this.addCard(id));
+    if (st.mods.maxMental) { this.run.maxMental += st.mods.maxMental; this.run.mental = this.run.maxMental; }
+    for (let i = 0; i < (st.relic || 0); i++) this.addArtifact(rPick(this.run, Object.keys(ARTIFACTS).filter(a => !this.run.artifacts.includes(a))));
+    this.addTotal('runs', 1);
     this.save();
   },
   hasSave() { const s = Store.get(META.saveKey, null); return !!(s && s.v === 4); },
@@ -52,11 +69,12 @@ const Engine = {
     if (this.ach[id]) return;
     this.ach[id] = true;
     Store.set(META.achKey, this.ach);
-    this.fx.push({ type: 'ach', text: ACHIEVEMENTS[id].name });
+    this.fx.push({ type: 'ach', text: 'Достижение: ' + ACHIEVEMENTS[id].name });
+    for (const s of Object.values(STYLES)) if (s.unlock === id) this.fx.push({ type: 'ach', text: 'Открыт класс: ' + s.name });
   },
 
   /* ================= Колода и ресурсы ================= */
-  addCard(id) { const c = { uid: this.run.nextUid++, id, up: 0 }; this.run.deck.push(c); return c; },
+  addCard(id) { const c = { uid: this.run.nextUid++, id, up: 0 }; this.run.deck.push(c); if (this.run.deck.length >= 25) this.unlock('bigdeck'); return c; },
   removeCard(uid) {
     const r = this.run;
     r.deck = r.deck.filter(c => c.uid !== uid);
@@ -67,8 +85,10 @@ const Engine = {
     const m = ARTIFACTS[id].mods.maxMental;
     if (m) { this.run.maxMental += m; this.heal(m); }
     if (this.run.artifacts.length >= 5) this.unlock('relics');
+    if (this.run.artifacts.length >= 10) this.unlock('relics10');
   },
   heal(n) { this.run.mental = Math.max(0, Math.min(this.run.maxMental, this.run.mental + n)); },
+  upgradeCard(c) { c.up++; if (c.up >= 2) this.unlock('polished'); },
   upgradable() { return this.run.deck.filter(c => !['CURSE', 'STATE'].includes(CARDS[c.id].type) && !CARDS[c.id].global && c.up < META.maxUpgrade); },
 
   /* ================= Подготовка к этапу и события ================= */
@@ -90,10 +110,10 @@ const Engine = {
     if (e.heal) { this.heal(e.heal); notes.push(`${e.heal > 0 ? '+' : '−'}${Math.abs(e.heal)} Менталки`); }
     if (e.base) { r.base += e.base; notes.push(`+${e.base} Базовый Tier`); }
     if (e.card) { const id = rollCardId(r, band, e.card); this.addCard(id); notes.push(`Новая карта: «${CARDS[id].name}»`); }
-    if (e.curse) { this.addCard(e.curse); notes.push(`Проклятие: «${CARDS[e.curse].name}»`); }
+    for (const c of [e.curse, e.curse2]) if (c) { this.addCard(c); notes.push(`Проклятие: «${CARDS[c].name}»`); }
     if (e.upgrade) {
       const list = this.upgradable();
-      if (list.length) { const c = rPick(r, list); c.up++; notes.push(`Улучшена карта «${CARDS[c.id].name}»`); }
+      if (list.length) { const c = rPick(r, list); this.upgradeCard(c); notes.push(`Улучшена карта «${CARDS[c.id].name}»`); }
     }
     if (e.artifact) {
       const left = Object.keys(ARTIFACTS).filter(a => !r.artifacts.includes(a));
@@ -115,7 +135,7 @@ const Engine = {
       return;
     }
     const used = [], tours = [];
-    const opts = { tier: f.tier || 0, idx: r.stageIdx, extraSuspects: DIFFICULTIES[r.mode].extraSuspects };
+    const opts = { tier: f.tier || 0, idx: r.stageIdx, extraSuspects: DIFFICULTIES[r.mode].extraSuspects + modSum(r, 'suspects') };
     for (let d = 0; d < def.days; d++) tours.push(generateTour(r, def, opts, used));
     r.stage = { kind: def.kind, format, day: 0, scores: [], tours, thr: null };
     r.stage.thr = computeThresholds(r, r.stageIdx, tours, f.thr, f.tier);
@@ -137,9 +157,9 @@ const Engine = {
     r.screen = 'tour';
     r.log = [];
     r.tour = {
-      turn: 1, focus: META.focusPerTurn + modSum(r, 'firstTurnFocus') + r.nextDayFocus, active: 0,
+      turn: 1, focus: META.focusPerTurn + modSum(r, 'firstTurnFocus') + (r.stage.kind === 'official' ? modSum(r, 'officialFocus') : 0) + r.nextDayFocus, active: 0,
       hand: [], draw: rShuffle(r, r.deck.map(c => c.uid)), discard: [], exhaust: [], held: {},
-      tierBonus: 0, nextFocus: 0, cardsPlayed: 0, thinks: 0, codeThisTurn: 0, blocks: modSum(r, 'blockFail'), fails: 0,
+      tierBonus: 0, nextFocus: 0, cardsPlayed: 0, thinks: 0, codeThisTurn: 0, blocks: modSum(r, 'blockFail'), fails: 0, hits: 0, discardsThisTurn: 0,
     };
     r.nextDayFocus = 0;
     this.log(`Тур начался. Удачи!`, 'sys');
@@ -205,12 +225,15 @@ const Engine = {
 
     t.focus -= computeCardCost(r, inst);
     t.hand = t.hand.filter(u => u !== uid);
+    if ((t.held[uid] || 0) >= 6) this.unlock('patience');
     delete t.held[uid];
     t.cardsPlayed++; r.stats.cards++;
 
     if (d.type === 'CURSE') {
       this.log(`Снято проклятие «${d.name}».`, 'ok');
       this.removeCard(uid);
+      r.stats.curses = (r.stats.curses || 0) + 1;
+      if (r.stats.curses >= 3) this.unlock('curses');
       this.save();
       return true;
     }
@@ -231,6 +254,9 @@ const Engine = {
     if (d.hypothesis && !wasKnown) {
       if (hit) {
         r.stats.hits++;
+        r.tour.hits = (r.tour.hits || 0) + 1;
+        if (r.tour.hits >= 3) this.unlock('trio');
+        this.addTotal('hits', 1);
         this.revealTag(task, d.tag);
         this.fx.push({ type: 'hit', text: `Гипотеза верна: #${d.tag}` });
         if (modSum(r, 'hitDraw')) this.draw(1);
@@ -301,9 +327,10 @@ const Engine = {
     const task = this.task(), ready = readySubs(r, task);
     if (!ready.length) return false;
     let verdict = 'AC';
-    if (rngNext(r) < failChance(r, task)) {
+    const risk = failChance(r, task);
+    if (rngNext(r) < risk) {
       verdict = rngNext(r) < META.waShare ? 'WA' : 'TLE';
-      if (verdict === 'WA' && task.shield) { verdict = 'AC'; this.log('Стресс-тест спас от WA.', 'ok'); }
+      if (verdict === 'WA' && task.shield) { verdict = 'AC'; this.log('Стресс-тест спас от WA.', 'ok'); this.unlock('shield'); }
       else if (verdict === 'TLE' && rngNext(r) < modSum(r, 'tleSave')) { verdict = 'AC'; this.log('#pragma O3 спасла от TLE.', 'ok'); }
     }
     task.shield = false;
@@ -311,24 +338,30 @@ const Engine = {
       let pts = 0;
       ready.forEach(s => { s.ac = true; s.last = 'AC'; pts += s.pts; });
       r.stats.ac += ready.length;
+      this.addTotal('ac', ready.length);
+      if (risk >= 0.6 - 1e-9) this.unlock('gamble');
+      if (ready.length >= 5) this.unlock('five');
+      if (pts === 100) this.unlock('oneshot');
       this.log(`${task.name}: Accepted, +${pts} баллов`, 'ok');
       this.fx.push({ type: 'ac', text: `AC  +${pts}` });
-      if (!task.firstAc) { task.firstAc = true; this.heal(META.firstAcHeal); this.draw(1); }
+      if (!task.firstAc) { task.firstAc = true; this.heal(META.firstAcHeal + modSum(r, 'acHeal')); this.draw(1); }
       if (taskScore(task) === 100) {
         this.unlock('hundred');
         if (task.coffin) this.unlock('coffin');
+        if (this.tasks().filter(x => taskScore(x) === 100).length >= 2) this.unlock('double');
         this.fx.push({ type: 'confetti' });
       }
       this.checkThresholdFx(pts);
     } else {
       ready.forEach(s => { s.last = verdict; });
-      task.bugs = Math.max(0, task.bugs - 1);
+      const found = passive(task, 'noFind') ? 0 : 1;
+      task.bugs = Math.max(0, task.bugs - found);
       t.fails++; r.stats.fails++;
       if (t.blocks > 0) { t.blocks--; this.log(`${task.name}: ${verdict}. Уточка приняла удар.`, 'bad'); this.fx.push({ type: verdict.toLowerCase(), text: `${verdict}  🦆` }); }
       else {
         const dmg = failDamage(r, task, verdict);
         this.heal(-dmg);
-        this.log(`${task.name}: ${verdict}, −${dmg} Менталки. Найден 1 баг.`, 'bad');
+        this.log(`${task.name}: ${verdict}, −${dmg} Менталки.${found ? ' Найден 1 баг.' : ''}`, 'bad');
         this.fx.push({ type: verdict.toLowerCase(), text: `${verdict}  −${dmg}` });
       }
     }
@@ -339,10 +372,31 @@ const Engine = {
   checkThresholdFx(gained) {
     const now = this.totalScore(), was = now - gained, thr = this.run.stage.thr;
     const crossed = k => was < thr[k] && now >= thr[k];
+    const s = this.run.stage;
+    if (s.kind === 'official' && s.day === s.tours.length - 1 && this.run.tour.turn === META.turnsPerTour && crossed('pass')) this.unlock('lastturn');
     if (crossed('artifact')) this.fx.push({ type: 'thr', text: 'Порог артефакта пробит!' }, { type: 'confetti' });
     else if (crossed('skill')) this.fx.push({ type: 'thr', text: 'Порог навыка пробит!' }, { type: 'confetti' });
     else if (crossed('pass') && this.run.stage.kind === 'official' && !this.passHidden()) this.fx.push({ type: 'thr', text: 'Проходной набран!' });
   },
+
+  /* ---- Сброс карт из руки: бесплатно, но проклятия так не убрать ---- */
+  discard(uids) {
+    const r = this.run, t = r.tour;
+    if (r.screen !== 'tour' || r.pick) return false;
+    const list = uids.filter(u => t.hand.includes(u) && CARDS[cardOf(r, u).id].type !== 'CURSE');
+    if (!list.length) return false;
+    t.hand = t.hand.filter(u => !list.includes(u));
+    list.forEach(u => { delete t.held[u]; });
+    if (!t.discardsThisTurn && modSum(r, 'discardDraw')) this.draw(modSum(r, 'discardDraw'));
+    t.discard.push(...list);
+    t.discardsThisTurn = (t.discardsThisTurn || 0) + list.length;
+    r.stats.discards = (r.stats.discards || 0) + list.length;
+    this.log(`Сброшено карт: ${list.length}.`, 'sys');
+    if (r.stats.discards >= 15) this.unlock('cleanup');
+    this.save();
+    return true;
+  },
+  fatigue() { const n = META.fatigue[this.run.tour.turn - 1] || 0; return n ? Math.max(0, n + modSum(this.run, 'fatigue')) : 0; },
 
   /* ---- Конец хода ---- */
   unsentTasks() { return this.tasks().filter(t => readySubs(this.run, t).length); },
@@ -354,7 +408,7 @@ const Engine = {
       if (n && task.touched && !task.subs.every(s => s.ac)) { task.bugs += n; this.log(`${task.name}: тяжёлая реализация, +1 баг`, 'warn'); }
       task.touched = false;
     });
-    const tired = META.fatigue[t.turn - 1] || 0;
+    const tired = this.fatigue();
     if (tired) {
       this.heal(-tired);
       if (this.checkDeath('Силы кончились раньше, чем контест.')) return true;
@@ -364,7 +418,7 @@ const Engine = {
     const carry = Math.min(t.focus, modSum(r, 'carryFocus'));
     t.turn++;
     t.focus = META.focusPerTurn + carry + t.nextFocus + (t.turn === META.turnsPerTour ? modSum(r, 'lastTurnFocus') : 0);
-    t.nextFocus = 0; t.thinks = 0; t.codeThisTurn = 0;
+    t.nextFocus = 0; t.thinks = 0; t.codeThisTurn = 0; t.discardsThisTurn = 0;
     this.draw(META.drawPerTurn);
     this.save();
     return true;
@@ -374,6 +428,7 @@ const Engine = {
     s.scores.push(score);
     r.stats.score += score; r.stats.tours++; r.stats.best = Math.max(r.stats.best, score);
     if (score === 300) this.unlock('perfect');
+    if (score === 0) this.unlock('zero');
     if (score >= 200 && r.tour.fails === 0) this.unlock('clean');
     r.tour = null;
     if (s.day + 1 < s.tours.length) r.screen = 'between_tours';
@@ -427,8 +482,11 @@ const Engine = {
       if (r.mental <= 15) this.unlock('edge');
       if (s.scores.length > 1 && s.scores[0] < s.thr.pass / s.scores.length * 0.75) this.unlock('comeback');
       if (def.olympiad === 'respa' && medal !== 'bronze') this.unlock('respa');
-      if (def.olympiad === 'ioi') this.unlock('ioi');
+      if (['rayon', 'oblast', 'izho', 'ioi'].includes(def.olympiad)) this.unlock(def.olympiad);
+      if (def.olympiad === 'rayon') this.addTotal('styles', r.style);
+      if (r.deck.length <= 12) this.unlock('minimal');
       r.medals.push({ id: def.olympiad, medal, total });
+      if (r.medals.filter(m => m.medal === 'gold').length >= 3) this.unlock('gold3');
       r.base += 1;
       this.fx.push({ type: 'medal', medal }, { type: 'confetti' });
     }
@@ -451,7 +509,7 @@ const Engine = {
     if (r.screen !== 'stage_reward' || w.skillPicks < 1 || w.used.includes(kind)) return;
     if (kind === 'tier' && !r.tierCooldown) { r.base += 1; r.tierCooldown = META.tierCooldown + 1; }
     else if (kind === 'card' && w.cards.includes(value)) this.addCard(value);
-    else if (kind === 'upgrade' && w.upgrades.includes(value)) cardOf(r, value).up++;
+    else if (kind === 'upgrade' && w.upgrades.includes(value)) this.upgradeCard(cardOf(r, value));
     else return;
     w.used.push(kind); w.skillPicks--;
     this.save();
@@ -497,6 +555,10 @@ const Engine = {
     if (r.record) Store.set(META.bestKey, r.final);
     Store.del(META.saveKey);
   },
-  gameOver(reason) { this.finish('gameover', reason); },
-  victory() { this.fx.push({ type: 'confetti' }); this.finish('victory', this.stageDef().name + ' пройдена!'); },
+  gameOver(reason) { if (this.run.mental <= 0) this.unlock('burnout'); this.finish('gameover', reason); },
+  victory() {
+    if (this.run.mode === 'realism') this.unlock('realism');
+    if (Object.keys(MODIFIERS).every(k => this.run.mods[k])) this.unlock('allmods');
+    this.fx.push({ type: 'confetti' }); this.finish('victory', this.stageDef().name + ' пройдена!');
+  },
 };

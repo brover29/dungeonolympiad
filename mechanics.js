@@ -34,6 +34,8 @@ const BOSS_PASSIVES = {
   heavy:       { name: 'Тяжёлая реализация', desc: 'Если в этот ход вы играли сюда карты или набирали код, в конце хода +1 баг.', endTurnBug: 1 },
   corner:      { name: 'Хитрые крайние случаи', desc: 'Проваленный Submit наносит на 6 урона больше.', failDamage: 6 },
   antihash:    { name: 'Антихеш-тесты', desc: 'Каждый баг повышает шанс провала ещё на 10%.', bugChance: 0.10 },
+  memory:      { name: 'Лимит памяти 16 МБ', desc: 'Карты стоимостью 2 и больше дают на 25% меньше прогресса.', bigMul: 0.75 },
+  blind:       { name: 'Без фидбека', desc: 'Проваленный Submit не помогает найти баг.', noFind: 1 },
   fog:         { name: 'Мутное условие', desc: 'Подозреваемых тегов на 2 больше.', suspects: 2 },
 };
 const passive = (task, key) => (task.boss && BOSS_PASSIVES[task.boss][key]) || 0;
@@ -85,6 +87,8 @@ function computeCardImpact(run, inst, task, hit) {
     progress += Math.min(d.perSolved.max, n * d.perSolved.progress);
   }
 
+  if (d.late && task && task.subs.filter(s => s.ac).length >= d.late.min) { tier += d.late.tier; progress += d.late.progress; }
+
   if (d.type === 'IDEA') tier += modSum(run, 'ideaTier');
   progress *= 1 + 0.25 * lvl;
   if (d.type === 'CODE') {
@@ -94,6 +98,8 @@ function computeCardImpact(run, inst, task, hit) {
     if (!t.codeThisTurn) bugs -= modSum(run, 'firstCodeBug');
     if (task && task.noBugs > 0) bugs = 0;
   }
+  if (task && task.boss) progress *= 1 + modSum(run, 'bossProgress');
+  if (task && task.boss === 'memory' && d.cost >= 2) progress *= BOSS_PASSIVES.memory.bigMul;
   let debug = d.debug || 0;
   if (d.type === 'DEBUG') {
     debug += modSum(run, 'debugBonus') + lvl;
@@ -174,7 +180,7 @@ function generateTask(h, tpl, stage, slot, opts) {
   const work = lerpTable(CURVES.work, stageX(opts.idx)) * [0.88, 1, 1.12][slot] * (tpl.coffin ? 1.12 : 1);
   const chance = stage.kind === 'official' ? [0.1, 0.35, stage.band ? 1 : 0.6][slot] : [0, 0.12, 0.35][slot];
   const boss = tpl.coffin || rngNext(h) < chance ? rPick(h, Object.keys(BOSS_PASSIVES)) : null;
-  const nSus = Math.min(7, tags.length + 2 + opts.extraSuspects + (boss === 'fog' ? 2 : 0));
+  const nSus = Math.min(7, tags.length + Math.max(1, 2 + opts.extraSuspects + (boss === 'fog' ? 2 : 0)));
   const decoys = rShuffle(h, all.filter(x => !tags.includes(x))).slice(0, nSus - tags.length);
   return {
     name: tpl.name, text: tpl.text, coffin: !!tpl.coffin, boss, tags,

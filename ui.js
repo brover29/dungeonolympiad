@@ -7,13 +7,18 @@
 const $app = document.getElementById('app');
 const $fx = document.getElementById('fx');
 const UI = {
-  modal: null, warnEnd: false, seenHand: new Set(), lastTour: '',
+  modal: null, warnEnd: false,
+  sel: null,          // телефон: выбранная карта (первое касание выбирает, второе играет)
+  drop: null,         // режим сброса: Set выбранных карт или null
+  seenHand: new Set(), lastTour: '',
   menu: { mode: 'base', style: 'coder', mods: {}, seed: '' },
 };
 const TYPE_NAMES = { IDEA: 'Идея', CODE: 'Код', DEBUG: 'Отладка', STATE: 'Состояние', CURSE: 'Проклятие' };
 const RAR_NAMES = { c: 'обычная', u: 'необычная', r: 'редкая', x: '' };
 const MEDAL_NAMES = { gold: 'Золото', silver: 'Серебро', bronze: 'Бронза' };
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+/* Телефон и планшет: касание сначала показывает карту, а не играет её */
+const touchMode = () => matchMedia('(max-width: 860px), (max-height: 500px), (pointer: coarse)').matches;
 const clamp = v => Math.max(0, Math.min(100, v));
 const signed = n => (n >= 0 ? '+' : '−') + Math.abs(n);
 
@@ -56,21 +61,39 @@ function cardPreview(run, inst, task) {
   }
   return line(now, '');
 }
+/* Одна строка для маленькой карты на телефоне */
+function cardMini(run, inst, task) {
+  const d = CARDS[inst.id];
+  if (d.global) return d.type === 'CURSE' ? 'снять' : '';
+  const now = computeCardImpact(run, inst, task), base = computeBaseTier(run), out = [];
+  if (d.hypothesis && !now.known) {
+    const dead = task.excluded.includes(d.tag) || !task.suspects.includes(d.tag);
+    out.push(dead ? 'мимо' : `T${base + computeCardImpact(run, inst, task, true).tier}?`, `#${d.tag}`);
+    return out.join(' ');
+  }
+  if (d.tier !== undefined) out.push(`<b>T${base + now.tier}</b>`);
+  const p = now.progress - (d.lose || 0);
+  if (p && !(d.type === 'DEBUG' && now.debug)) out.push(signed(p));
+  if (now.debug) out.push(`<span class="ok">−${Math.min(9, now.debug)}б</span>`);
+  if (now.bugs) out.push(`<span class="bad">+${now.bugs}б</span>`);
+  return out.join(' ');
+}
 function cardHTML(inst, o = {}) {
   const d = CARDS[inst.id], up = inst.up || 0, run = Engine.run;
   const cost = o.play ? computeCardCost(run, inst) : d.cost;
   const why = o.play ? Engine.cantPlay(inst.uid) : null;
   const held = o.play ? run.tour.held[inst.uid] || 0 : 0;
   const attrs = o.act ? `data-act="${o.act}" data-v="${o.v !== undefined ? o.v : inst.uid}"` : 'disabled';
-  return `<button class="card t-${d.type} ${why ? 'off' : ''} ${o.fresh ? 'fresh' : ''}" ${attrs} ${why ? `title="${why}"` : ''}>
+  return `<button class="card t-${d.type} ${why ? 'off' : ''} ${o.fresh ? 'fresh' : ''} ${o.cls || ''}" ${attrs} ${why ? `title="${why}"` : ''}>
     <span class="card-top"><span class="cost">${cost}</span><span class="ctype">${TYPE_NAMES[d.type]}</span>${o.key ? `<kbd>${o.key}</kbd>` : ''}</span>
     <span class="cname">${esc(d.name)}${up ? ` <sup>+${up}</sup>` : ''}</span>
     <span class="cdesc">${cardBase(inst.id, up, o.play)}</span>
+    ${o.play ? `<span class="cmini">${cardMini(run, inst, Engine.task())}</span>` : ''}
     ${o.play ? `<span class="cprev">${cardPreview(run, inst, Engine.task())}${held && d.held ? `<div><em>в руке ходов: ${held}</em></div>` : ''}</span>`
              : `<span class="cprev">${cardStats(inst.id, up)}${d.rar !== 'x' ? `<div class="rar r-${d.rar}">${RAR_NAMES[d.rar]}</div>` : ''}</span>`}
   </button>`;
 }
-const relic = id => `<span class="relic" tabindex="0"><span class="ri">${ARTIFACTS[id].icon}</span><span class="rtip"><b>${esc(ARTIFACTS[id].name)}</b><br>${esc(ARTIFACTS[id].desc)}</span></span>`;
+const relic = id => `<button class="relic" data-act="modal" data-v="relics" aria-label="${esc(ARTIFACTS[id].name)}"><span class="ri">${ARTIFACTS[id].icon}</span><span class="rtip"><b>${esc(ARTIFACTS[id].name)}</b><br>${esc(ARTIFACTS[id].desc)}</span></button>`;
 
 /* ================= Общая шапка ================= */
 function header(timer) {
@@ -78,9 +101,10 @@ function header(timer) {
   return `<header class="top">
     <div class="brand"><b>DOI</b><span>${esc(def.name)}</span></div>
     ${timer || ''}
-    <div class="stat" title="Менталка: упадёт до 0 — забег окончен"><label>Менталка</label><div class="mbar ${m < 30 ? 'low' : ''}"><i style="width:${m}%"></i><b>${r.mental}/${r.maxMental}</b></div></div>
-    <div class="stat" title="Базовый Tier складывается с Tier карт"><label>Базовый Tier</label><strong>${computeBaseTier(r)}</strong></div>
-    <nav><button class="link" data-act="modal" data-v="deck">Колода (${r.deck.length})</button><button class="link" data-act="modal" data-v="help">Правила</button><button class="link" data-act="menu">Меню</button></nav>
+    <div class="stat s-mental" title="Менталка: упадёт до 0 — забег окончен"><label>Менталка</label><div class="mbar ${m < 30 ? 'low' : ''}"><i style="width:${m}%"></i><b>${r.mental}/${r.maxMental}</b></div></div>
+    <div class="stat s-tier" title="Базовый Tier складывается с Tier карт"><label>Базовый Tier</label><label class="short">Tier</label><strong>${computeBaseTier(r)}</strong></div>
+    <nav><button class="link" data-act="modal" data-v="deck">Колода (${r.deck.length})</button><button class="link" data-act="modal" data-v="ach">Достижения</button><button class="link" data-act="modal" data-v="help">Правила</button><button class="link" data-act="menu">Меню</button></nav>
+    <button class="burger" data-act="modal" data-v="more" aria-label="Ещё">☰</button>
   </header>`;
 }
 
@@ -89,22 +113,36 @@ function screenMenu() {
   const m = UI.menu, best = Store.get(META.bestKey, 0);
   const opt = (dict, cur, act) => Object.entries(dict).map(([k, d]) =>
     `<button class="opt ${cur(k) ? 'on' : ''}" aria-pressed="${cur(k)}" data-act="${act}" data-v="${k}"><b>${esc(d.name)}</b><span>${esc(d.desc)}</span></button>`).join('');
-  const got = Object.keys(ACHIEVEMENTS).filter(k => Engine.ach[k]).length;
+  const got = Object.keys(ACHIEVEMENTS).filter(k => Engine.ach[k]).length, all = Object.keys(ACHIEVEMENTS).length;
+  const openN = Object.keys(STYLES).filter(k => Engine.styleOpen(k)).length;
+  const classes = Object.entries(STYLES).map(([k, d]) => Engine.styleOpen(k)
+    ? `<button class="opt ${m.style === k ? 'on' : ''}" aria-pressed="${m.style === k}" data-act="style" data-v="${k}"><b>${esc(d.name)}</b><span>${esc(d.desc)}</span></button>`
+    : `<div class="opt locked"><b>🔒 ${esc(d.name)}</b><span>${esc(d.desc)}</span><span class="how">Открыть: «${esc(ACHIEVEMENTS[d.unlock].name)}». ${esc(ACHIEVEMENTS[d.unlock].desc)}</span></div>`).join('');
   return `<main class="menu">
     <section class="intro"><h1>DOI</h1><p class="sub">${META.subtitle}</p>
       <p>Карточный рогалик про олимпиадное программирование. Соберите колоду алгоритмов на сборах, угадывайте теги, пишите код и решайте, когда рискнуть и нажать Submit.</p>
       <div class="row">${Engine.hasSave() ? '<button class="btn primary big" data-act="continue">Продолжить забег</button>' : ''}
-      <button class="btn ${Engine.hasSave() ? '' : 'primary'} big" data-act="new">Новый забег</button><button class="btn big" data-act="modal" data-v="help">Как играть</button></div>
-      ${UI.confirmNew ? '<p class="warnline">Сохранённый забег будет стёрт. Нажмите «Новый забег» ещё раз, чтобы подтвердить.</p>' : ''}
+      <button class="btn ${Engine.hasSave() ? '' : 'primary'} big" data-act="new">${UI.confirmNew ? 'Да, стереть и начать' : 'Новый забег'}</button><button class="btn big" data-act="modal" data-v="ach">Достижения ${got}/${all}</button><button class="btn big" data-act="modal" data-v="help">Как играть</button></div>
+      ${UI.confirmNew ? '<p class="warnline">Сохранённый забег будет стёрт. Нажмите кнопку ещё раз, чтобы подтвердить.</p>' : ''}
       ${best ? `<p class="dim">Лучший рейтинг: <b>${best}</b></p>` : ''}
     </section>
     <section><h2>Режим</h2><div class="opts">${opt(DIFFICULTIES, k => m.mode === k, 'mode')}</div></section>
-    <section><h2>Стиль участника</h2><div class="opts">${opt(STYLES, k => m.style === k, 'style')}</div></section>
+    <section><h2>Класс: открыто ${openN} из ${Object.keys(STYLES).length}</h2><div class="opts classes">${classes}</div></section>
     <section><h2>Модификаторы</h2><div class="opts">${opt(MODIFIERS, k => !!m.mods[k], 'mod')}</div>
       <label class="seed">Сид забега <input id="seed" inputmode="numeric" maxlength="10" placeholder="случайный" value="${esc(m.seed)}"></label></section>
-    <section><h2>Достижения: ${got} из ${Object.keys(ACHIEVEMENTS).length}</h2><div class="achs">${Object.entries(ACHIEVEMENTS).map(([k, a]) =>
-      `<div class="achv ${Engine.ach[k] ? 'got' : ''}"><b>${esc(a.name)}</b><span>${esc(a.desc)}</span></div>`).join('')}</div></section>
+    <section><div class="row"><button class="btn primary big" data-act="new">${UI.confirmNew ? 'Стереть сохранённый забег и начать новый?' : `Начать: ${DIFFICULTIES[m.mode].name}, ${STYLES[m.style].name}`}</button></div></section>
   </main>`;
+}
+
+/* ================= Достижения ================= */
+function achievementsHTML() {
+  return Object.entries(ACHIEVEMENT_GROUPS).map(([g, title]) => {
+    const list = Object.entries(ACHIEVEMENTS).filter(([, a]) => a.group === g);
+    return `<h3>${title}: ${list.filter(([k]) => Engine.ach[k]).length} из ${list.length}</h3><div class="achs">${list.map(([k, a]) => {
+      const cls = Object.values(STYLES).find(s => s.unlock === k), v = a.total ? Math.min(a.n, Engine.totalValue(a.total)) : 0;
+      return `<div class="achv ${Engine.ach[k] ? 'got' : ''}"><b>${Engine.ach[k] ? '✓ ' : ''}${esc(a.name)}</b><span>${esc(a.desc)}</span>${a.total && !Engine.ach[k] ? `<span class="prog"><i style="width:${v / a.n * 100}%"></i></span><span>${v} / ${a.n}</span>` : ''}${cls ? `<span class="gift">Открывает класс «${esc(cls.name)}»</span>` : ''}</div>`;
+    }).join('')}</div>`;
+  }).join('');
 }
 
 /* ================= Подготовка к этапу ================= */
@@ -144,6 +182,7 @@ function thresholdBar() {
   return `<section class="thr"><div class="thr-score"><b>${total}</b><span>из ${max}${official ? ` · день ${s.day + 1}/${s.tours.length}` : ''}</span></div>
     <div class="thr-bar"><i style="width:${total / max * 100}%"></i>
       ${official && !hidden ? mark(t.pass, 'pass', 'Проход', t.pass) : ''}${mark(t.skill, 'skill', 'Навык', t.skill)}${mark(t.artifact, 'art', 'Артефакт', t.artifact)}</div>
+    <div class="thr-legend">${[official && !hidden ? ['pass', 'Проход', t.pass] : null, ['skill', 'Навык', t.skill], ['art', 'Артефакт', t.artifact]].filter(Boolean).map(([c, n, v]) => `<span class="${c}">${total >= v ? '✓ ' : ''}${n} <b>${v}</b></span>`).join('')}</div>
     ${official && hidden ? `<div class="thr-hidden">Проход <b>${Engine.passLabel()}</b></div>` : ''}</section>`;
 }
 function tagChips(task) {
@@ -156,8 +195,8 @@ function subRow(run, task, s, i) {
   const open = computeOpenTier(run, task), okT = s.tier <= open, okP = s.need <= task.progress;
   const p = s.ac ? 100 : clamp(task.progress / s.need * 100);
   const st = s.ac ? '<span class="v AC">AC</span>'
-    : okT && okP ? `<span class="v ready">${s.last ? s.last + ', можно ещё раз' : 'готов к посылке'}</span>`
-    : `<span class="v wait">${[!okT ? `нужен Tier ${s.tier}` : '', !okP ? `ещё ${s.need - task.progress} кода` : ''].filter(Boolean).join(', ')}</span>`;
+    : okT && okP ? `<span class="v ready">${s.last ? s.last + ', ещё раз' : '<span class="lg">готов к посылке</span><span class="sm">готов</span>'}</span>`
+    : `<span class="v wait"><span class="lg">${[!okT ? `нужен Tier ${s.tier}` : '', !okP ? `ещё ${s.need - task.progress} кода` : ''].filter(Boolean).join(', ')}</span><span class="sm">${[!okT ? 'мало Tier' : '', !okP ? `ещё ${s.need - task.progress}` : ''].filter(Boolean).join(', ')}</span></span>`;
   return `<tr class="${s.ac ? 'ac' : okT && okP ? 'rdy' : ''}"><td>${i + 1}</td><td><span class="tier ${okT || s.ac ? 'open' : ''}">T${s.tier}</span></td><td class="num">${s.pts}</td>
     <td class="pb"><div class="bar"><i style="width:${p}%"></i></div><small>${s.ac ? s.need : Math.min(task.progress, s.need)}/${s.need}</small></td><td>${st}</td></tr>`;
 }
@@ -169,9 +208,14 @@ function screenTour() {
   const readyPts = ready.reduce((a, s) => a + s.pts, 0);
   const key = r.stageIdx + ':' + r.stage.day;
   if (UI.lastTour !== key) { UI.lastTour = key; UI.seenHand = new Set(); }
-  const hand = t.hand.map((u, i) => { const fresh = !UI.seenHand.has(u); return cardHTML(cardOf(r, u), { play: true, act: 'play', key: i < 9 ? i + 1 : (i === 9 ? 0 : ''), fresh }); }).join('');
+  const touch = touchMode();
+  if (!t.hand.includes(UI.sel) || !touch) UI.sel = null;
+  const hand = t.hand.map((u, i) => cardHTML(cardOf(r, u), {
+    play: true, act: UI.drop ? 'dropToggle' : touch ? 'select' : 'play', key: i < 9 ? i + 1 : (i === 9 ? 0 : ''),
+    fresh: !UI.seenHand.has(u), cls: UI.drop ? (UI.drop.has(u) ? 'dropping' : '') : (UI.sel === u ? 'sel' : ''),
+  })).join('');
   UI.seenHand = new Set(t.hand);
-  const last = t.turn === META.turnsPerTour, tired = META.fatigue[t.turn - 1] || 0;
+  const last = t.turn === META.turnsPerTour, tired = Engine.fatigue(), full = t.hand.length >= handLimit(r);
   const dots = Array.from({ length: Math.max(META.focusPerTurn, t.focus) }, (_, i) => `<i class="${i < t.focus ? 'on' : ''}"></i>`).join('');
   const thinkOff = t.focus < Engine.thinkCost() || t.hand.length >= handLimit(r) || !(t.draw.length + t.discard.length);
 
@@ -197,16 +241,30 @@ function screenTour() {
     </aside>
   </main>
   <footer class="dock">
+    ${UI.sel !== null ? selectedCard() : ''}
     <div class="actions">
       <div class="focus" title="Фокус"><label>Фокус</label><span class="dots">${dots}</span><b>${t.focus}</b></div>
-      <button class="btn" data-act="type" ${t.focus < 1 || solved ? 'disabled' : ''} title="Клавиша Q">Набрать код <small>1 Ф · +${typeCodePower(r, task)}</small></button>
-      <button class="btn" data-act="think" ${thinkOff ? 'disabled' : ''} title="Клавиша W. Каждый следующий раз за ход дороже">Подумать <small>${Engine.thinkCost()} Ф · карта</small></button>
-      <button class="btn submit ${ready.length ? (chance ? 'risky' : 'safe') : ''}" data-act="submit" ${ready.length ? '' : 'disabled'} title="Клавиша S">Submit Solution <small>${ready.length ? `+${readyPts} · ${chance ? `провал ${chance}%, −${failDamage(r, task, 'WA')}` : 'без риска'}` : 'нечего сдавать'}</small></button>
-      <span class="piles">Колода ${t.draw.length} · сброс ${t.discard.length} · рука ${t.hand.length}/${handLimit(r)}</span>
-      <button class="btn primary end" data-act="end" title="Клавиша E">${UI.warnEnd ? 'Всё равно закончить?' : last ? 'Закончить тур' : 'Конец хода'} <small>${UI.warnEnd ? `не сдано: ${Engine.unsentTasks().map(x => 'ABC'[tasks.indexOf(x)]).join(', ')}` : tired ? `усталость −${tired}` : '+1 карта'}</small></button>
+      ${UI.drop ? `<p class="drop-hint">Выберите карты для сброса, это бесплатно.<span class="lg"> Они вернутся с перетасовкой колоды.</span> Проклятия так не убрать.</p>
+        <button class="btn b-drop" data-act="dropOk" ${UI.drop.size ? '' : 'disabled'}><span class="lg">Сбросить</span><span class="sm">Сброс</span>: ${UI.drop.size}</button><button class="btn" data-act="dropMode">Отмена</button>`
+      : `<button class="btn" data-act="type" ${t.focus < 1 || solved ? 'disabled' : ''} title="Клавиша Q"><span class="lg">Набрать код</span><span class="sm">Код</span> <small>1 Ф · +${typeCodePower(r, task)}</small></button>
+      <button class="btn" data-act="think" ${thinkOff ? 'disabled' : ''} title="Клавиша W. Каждый следующий раз за ход дороже"><span class="lg">Подумать</span><span class="sm">Думать</span> <small>${full ? 'рука полна' : `${Engine.thinkCost()} Ф · карта`}</small></button>
+      <button class="btn submit ${ready.length ? (chance ? 'risky' : 'safe') : ''}" data-act="submit" ${ready.length ? '' : 'disabled'} title="Клавиша S"><span class="lg">Submit Solution</span><span class="sm">Submit</span> <small>${ready.length ? `+${readyPts} · ${chance ? `<span class="lg">провал </span>${chance}%, −${failDamage(r, task, 'WA')}` : '<span class="lg">без риска</span><span class="sm">0%</span>'}` : '<span class="lg">нечего сдавать</span><span class="sm">пусто</span>'}</small></button>
+      <button class="btn b-dropmode ${full ? 'warn' : ''}" data-act="dropMode" ${t.hand.length ? '' : 'disabled'} title="Клавиша D"><span class="lg">Сбросить карты</span><span class="sm">Сброс</span> <small>рука ${t.hand.length}/${handLimit(r)}</small></button>
+      <span class="piles">Колода ${t.draw.length} · сброс ${t.discard.length}</span>
+      <button class="btn primary end" data-act="end" title="Клавиша E">${UI.warnEnd ? '<span class="lg">Всё равно закончить?</span><span class="sm">Точно?</span>' : last ? '<span class="lg">Закончить тур</span><span class="sm">Финиш</span>' : '<span class="lg">Конец хода</span><span class="sm">Ход</span>'} <small>${UI.warnEnd ? `<span class="lg">не сдано: </span>${Engine.unsentTasks().map(x => 'ABC'[tasks.indexOf(x)]).join(', ')}` : tired ? `<span class="lg">усталость </span>−${tired}<span class="sm"> мент.</span>` : full ? 'рука полна' : '+1 карта'}</small></button>`}
     </div>
-    <div class="hand">${hand || '<p class="dim">Рука пуста. Наберите код вручную или подумайте.</p>'}</div>
+    <div class="hand ${t.hand.length > 8 ? 'many' : ''}">${hand || '<p class="dim">Рука пуста. Наберите код вручную или подумайте.</p>'}</div>
   </footer>`;
+}
+
+/* Телефон: подробности выбранной карты над рукой */
+function selectedCard() {
+  const r = Engine.run, inst = cardOf(r, UI.sel), d = CARDS[inst.id], why = Engine.cantPlay(inst.uid);
+  return `<div class="sheet t-${d.type}">
+    <div class="sheet-text"><b>${esc(d.name)}${inst.up ? ` +${inst.up}` : ''}</b> <span class="dim">${TYPE_NAMES[d.type]}, ${computeCardCost(r, inst)} Ф</span>
+      <p>${cardBase(inst.id, inst.up || 0, true)}</p><div class="sheet-prev">${cardPreview(r, inst, Engine.task())}</div>${why ? `<p class="bad">${why}</p>` : ''}</div>
+    <div class="sheet-btns"><button class="btn primary" data-act="play" data-v="${inst.uid}" ${why ? 'disabled' : ''}>${d.type === 'CURSE' ? 'Снять' : 'Сыграть'}</button>
+      ${d.type === 'CURSE' ? '' : `<button class="btn" data-act="dropOne" data-v="${inst.uid}">Сбросить</button>`}<button class="btn" data-act="select" data-v="">Закрыть</button></div></div>`;
 }
 
 /* ================= Перерыв между днями ================= */
@@ -270,6 +328,13 @@ function modalHTML() {
     const list = r.deck.slice().sort((a, b) => order.indexOf(CARDS[a.id].type) - order.indexOf(CARDS[b.id].type) || a.id.localeCompare(b.id));
     return `<div class="veil" data-act="close"><div class="modal" role="dialog" aria-modal="true"><h2>Колода: ${r.deck.length}</h2><div class="cards">${list.map(c => cardHTML(c)).join('')}</div><div class="row"><button class="btn primary" data-act="close">Закрыть</button></div></div></div>`;
   }
+  const box = (title, body) => `<div class="veil" data-act="close"><div class="modal" role="dialog" aria-modal="true"><h2>${title}</h2>${body}<div class="row"><button class="btn primary" data-act="close">Закрыть</button></div></div></div>`;
+  if (UI.modal === 'ach') return box(`Достижения: ${Object.keys(ACHIEVEMENTS).filter(k => Engine.ach[k]).length} из ${Object.keys(ACHIEVEMENTS).length}`, achievementsHTML());
+  if (UI.modal === 'relics' && r) return box('Артефакты', `<div class="relic-list">${r.artifacts.map(a => `<div><span>${ARTIFACTS[a].icon}</span><p><b>${esc(ARTIFACTS[a].name)}</b><br>${esc(ARTIFACTS[a].desc)}</p></div>`).join('')}</div>`);
+  if (UI.modal === 'more' && r) {
+    const b = (act, v, t) => `<button class="btn big" data-act="${act}" data-v="${v}">${t}</button>`;
+    return box(esc(Engine.stageDef().name), `<div class="more">${b('modal', 'deck', `Колода (${r.deck.length})`)}${r.artifacts.length ? b('modal', 'relics', `Артефакты (${r.artifacts.length})`) : ''}${b('modal', 'ach', 'Достижения')}${b('modal', 'help', 'Правила')}${b('menu', '', 'Сохранить и выйти в меню')}</div>`);
+  }
   if (UI.modal === 'help') {
     return `<div class="veil" data-act="close"><div class="modal help" role="dialog" aria-modal="true"><h2>Как играть</h2>
       <p><b>Цель.</b> Пройти цепочку олимпиад. Перед каждой — ${META.trainingsPerOlympiad} тренировки без проходного: на них вы усиливаете колоду.</p>
@@ -278,8 +343,11 @@ function modalHTML() {
       <p><b>Теги.</b> Под условием видны подозреваемые теги, среди них спрятаны все настоящие. Гипотеза раскрывает или исключает тег; если лишних не осталось, теги вычисляются сами. Раскрытый тег усиливает алгоритмы с этим тегом.</p>
       <p><b>Баги.</b> Каждый баг — ${META.bugChance * 100}% провала посылки. Провал бьёт по Менталке, зато находит один баг.</p>
       <p><b>Ход.</b> ${META.focusPerTurn} Фокуса, рука не сбрасывается, каждый ход +1 карта. Первый AC на задаче тоже даёт карту. Без карт можно набирать код и думать. С 5-го хода копится усталость.</p>
+      <p><b>Рука</b> вмещает ${META.handLimit} карт. Лишнее сбрасывайте кнопкой «Сбросить карты»: это бесплатно, карты вернутся, когда колода перетасуется. Проклятия снимаются только за 1 Фокус.</p>
+      <p><b>Классы</b> открываются за достижения, их список есть в меню.</p>
       <p><b>Пороги.</b> Навык даёт выбор улучшения, артефакт — реликвию. Они считаются от сложности выпавшего комплекта.</p>
-      <p><b>Клавиши.</b> 1–9 — карта, A / B / C — задача, Q — набрать код, W — подумать, S — Submit, E — конец хода.</p>
+      <p><b>На телефоне</b> первое касание карты показывает подробности, второе играет её.</p>
+      <p><b>Клавиши.</b> 1–9 — карта, A / B / C — задача, Q — набрать код, W — подумать, D — сброс карт, S — Submit, E — конец хода.</p>
       <div class="row"><button class="btn primary" data-act="close">Понятно</button></div></div></div>`;
   }
   return '';
@@ -288,14 +356,17 @@ function modalHTML() {
 /* ================= Рендер и анимации ================= */
 const SCREENS = { menu: screenMenu, prep: screenPrep, tour: screenTour, between_tours: screenBetween, stage_reward: screenReward, gameover: screenEnd, victory: screenEnd };
 UI.screen = 'menu';
-let lastScreen = '';
+let lastScreen = '', lastModal = null;
 function render() {
   const name = UI.screen === 'menu' ? 'menu' : Engine.run.screen;
-  const hand = document.querySelector('.hand'), sx = hand ? hand.scrollLeft : 0, mod = document.querySelector('.modal'), my = mod ? mod.scrollTop : 0;
+  const hand = document.querySelector('.hand'), sx = hand ? hand.scrollLeft : 0, ar = document.querySelector('.arena'), ay = ar ? ar.scrollTop : 0, mod = document.querySelector('.modal'), my = mod ? mod.scrollTop : 0;
   $app.className = 's-' + name;
   $app.innerHTML = SCREENS[name]() + modalHTML();
   const h2 = document.querySelector('.hand'); if (h2) h2.scrollLeft = sx;
-  const m2 = document.querySelector('.modal'); if (m2) m2.scrollTop = my;
+  const a2 = document.querySelector('.arena'); if (a2) a2.scrollTop = UI.keepScroll === false ? 0 : ay;
+  UI.keepScroll = true;
+  const m2 = document.querySelector('.modal'); if (m2 && UI.modal === lastModal) m2.scrollTop = my;
+  lastModal = UI.modal;
   if (lastScreen !== name) { window.scrollTo(0, 0); bannerQueue = []; }   // баннеры прошлого экрана не догоняют игрока
   lastScreen = name;
   playFx();
@@ -316,7 +387,7 @@ function nextBanner() {
   const el = document.createElement('div');
   el.className = 'banner b-' + f.type;
   if (f.type === 'medal') el.innerHTML = `<span class="medal big ${f.medal}"></span>${MEDAL_NAMES[f.medal]}!`;
-  else el.textContent = (f.type === 'ach' ? 'Достижение: ' : '') + f.text;
+  else el.textContent = f.text;
   $fx.appendChild(el);
   setTimeout(() => { el.remove(); nextBanner(); }, f.type === 'medal' || f.type === 'ach' ? 1600 : 1000);
 }
@@ -348,7 +419,15 @@ const ACTIONS = {
   menu: () => { Engine.save(); UI.screen = 'menu'; UI.modal = null; },
   modal: v => { UI.modal = v; }, close: () => { UI.modal = null; },
   event: v => Engine.resolveEvent(+v), closeEvent: () => Engine.closeEvent(), start: v => Engine.startStage(v),
-  tab: v => Engine.setActive(+v), play: v => Engine.playCard(+v), type: () => Engine.typeCode(), think: () => Engine.think(), submit: () => Engine.submit(),
+  tab: v => { UI.keepScroll = false; Engine.setActive(+v); }, play: v => { UI.sel = null; Engine.playCard(+v); },
+  select: v => {
+    if (v === '') { UI.sel = null; return; }
+    if (UI.sel === +v && !Engine.cantPlay(+v)) { UI.sel = null; Engine.playCard(+v); } else UI.sel = +v;
+  },
+  dropMode: () => { UI.sel = null; UI.drop = UI.drop ? null : new Set(); },
+  dropToggle: v => { const u = +v; if (CARDS[cardOf(Engine.run, u).id].type === 'CURSE') return; UI.drop.has(u) ? UI.drop.delete(u) : UI.drop.add(u); },
+  dropOk: () => { Engine.discard([...UI.drop]); UI.drop = null; }, dropOne: v => { UI.sel = null; Engine.discard([+v]); },
+  type: () => Engine.typeCode(), think: () => Engine.think(), submit: () => Engine.submit(),
   end: () => {
     if (Engine.unsentTasks().length && Engine.run.tour.turn === META.turnsPerTour && !UI.warnEnd) { UI.warnEnd = true; return 'keep'; }
     Engine.endTurn();
@@ -361,6 +440,7 @@ function act(name, v) {
   const res = ACTIONS[name](v);
   if (res !== 'keep') UI.warnEnd = false;
   if (name !== 'new') UI.confirmNew = false;
+  if (['end', 'menu'].includes(name)) { UI.drop = null; UI.sel = null; }
   render();
 }
 document.addEventListener('click', e => {
@@ -372,10 +452,14 @@ document.addEventListener('click', e => {
 document.addEventListener('input', e => { if (e.target.id === 'seed') { e.target.value = e.target.value.replace(/\D/g, ''); UI.menu.seed = e.target.value; } });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && UI.modal) { act('close'); return; }
+  if (e.key === 'Escape' && UI.drop) { act('dropMode'); return; }
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || UI.screen === 'menu' || UI.modal || !Engine.run || Engine.run.screen !== 'tour' || Engine.run.pick) return;
   const digit = /^Digit(\d)$/.exec(e.code);
-  if (digit) { const u = Engine.run.tour.hand[(+digit[1] + 9) % 10]; if (u !== undefined) act('play', u); return; }
-  const map = { KeyA: ['tab', 0], KeyB: ['tab', 1], KeyC: ['tab', 2], KeyQ: ['type'], KeyW: ['think'], KeyS: ['submit'], KeyE: ['end'] }[e.code];
-  if (map) act(map[0], map[1]);
+  if (digit) { const u = Engine.run.tour.hand[(+digit[1] + 9) % 10]; if (u !== undefined) act(UI.drop ? 'dropToggle' : 'play', u); return; }
+  const map = { KeyA: ['tab', 0], KeyB: ['tab', 1], KeyC: ['tab', 2], KeyQ: ['type'], KeyW: ['think'], KeyS: ['submit'], KeyE: ['end'], KeyD: ['dropMode'] }[e.code];
+  if (map && (!UI.drop || ['dropMode', 'tab'].includes(map[0]))) act(map[0], map[1]);
 });
 render();
+/* Поворот телефона или смена размера окна */
+let wasTouch = touchMode();
+window.addEventListener('resize', () => { if (touchMode() !== wasTouch) { wasTouch = !wasTouch; render(); } });
