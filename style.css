@@ -148,6 +148,9 @@ kbd { margin-left: auto; font: 11px var(--mono); border: 1px solid var(--line); 
 .seed input { font: 14px var(--mono); padding: 6px 8px; border: 1px solid #bcc6cf; border-radius: 4px; width: 130px; margin-left: 6px; }
 .achs { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; } .achv { padding: 8px 12px; border: 1px dashed #b9c3cc; border-radius: 4px; color: var(--dim); font-size: 13px; } .achv b { display: block; font-size: 14px; } .achv span { display: block; } .achv .gift, .how { color: var(--violet) !important; font-weight: 600; } .prog { height: 6px; background: #e3e8ec; border-radius: 3px; margin: 5px 0 2px; overflow: hidden; } .prog i { display: block; height: 100%; background: var(--blue); }
 .opt.locked { background: #f4f6f7; border-style: dashed; }
+.acc .link { padding: 0; white-space: normal; text-align: left; } .modal.acc-modal { width: min(480px, 100%); }
+.acc-modal form { display: grid; gap: 10px; border-top: 1px solid var(--line); padding-top: 12px; } .acc-modal label { display: grid; gap: 4px; font-weight: 600; }
+.acc-modal input { font: inherit; font-size: 16px; font-weight: 400; padding: 9px 10px; border: 1px solid #bcc6cf; border-radius: 4px; width: 100%; } #acc-msg:empty { display: none; }
 .relic-list { display: grid; gap: 10px; } .relic-list > div { display: flex; gap: 12px; align-items: center; } .relic-list > div > span { font-size: 24px; } .more { display: grid; gap: 8px; }
 .achv.got { background: var(--amber-l); border: 1px solid #dfb648; color: var(--ink); }
 

@@ -146,6 +146,7 @@ function screenMenu() {
       <button class="btn ${Engine.hasSave() ? '' : 'primary'} big" data-act="new">${UI.confirmNew ? 'Да, стереть и начать' : 'Новый забег'}</button><button class="btn big" data-act="modal" data-v="ach">Достижения ${got}/${all}</button><button class="btn big" data-act="modal" data-v="help">Как играть</button></div>
       ${UI.confirmNew ? '<p class="warnline">Сохранённый забег будет стёрт. Нажмите кнопку ещё раз, чтобы подтвердить.</p>' : ''}
       ${best ? `<p class="dim">Лучший рейтинг: <b>${best}</b></p>` : ''}
+      ${accountLine()}
     </section>
     <section><h2>Режим</h2><div class="opts">${opt(DIFFICULTIES, k => m.mode === k, 'mode')}</div></section>
     <section><h2>Класс: открыто ${openN} из ${Object.keys(STYLES).length}</h2><div class="opts classes">${classes}</div></section>
@@ -154,6 +155,49 @@ function screenMenu() {
     <section><div class="row"><button class="btn primary big" data-act="new">${UI.confirmNew ? 'Стереть сохранённый забег и начать новый?' : `Начать: ${DIFFICULTIES[m.mode].name}, ${STYLES[m.style].name}`}</button></div></section>
   </main>`;
 }
+
+/* ================= Аккаунт (логика в cloud.js) ================= */
+function accountLine() {
+  if (!Cloud.enabled) return '';
+  return Cloud.user
+    ? `<p class="acc">Аккаунт: <b>${esc(Cloud.user.name)}</b>, <span id="sync">${SYNC_TEXT[Cloud.status]}</span>. <button class="link" data-act="signOut">Выйти</button></p>`
+    : `<p class="acc">Вы играете как гость: прогресс хранится только в этом браузере. <button class="link" data-act="modal" data-v="acc">Войти или создать аккаунт</button></p>`;
+}
+function accountHTML() {
+  return `<div class="veil"><div class="modal acc-modal" role="dialog" aria-modal="true"><h2>Вход в аккаунт</h2>
+    <p>Забег, достижения и рекорд будут храниться в облаке: начните на телефоне, продолжите на ноутбуке.</p>
+    <button class="btn primary big" data-acc="google">Войти через Google</button>
+    <form id="acc-form" novalidate><p class="dim">или по почте</p>
+      <label>Почта<input id="acc-email" type="email" autocomplete="username" autocapitalize="off" spellcheck="false"></label>
+      <label>Пароль<input id="acc-pass" type="password" autocomplete="current-password"></label>
+      <div class="row"><button class="btn">Войти</button><button type="button" class="btn" data-acc="signup">Создать аккаунт</button><button type="button" class="link" data-acc="forgot">Забыли пароль?</button></div></form>
+    <p id="acc-msg" role="status"></p>
+    <div class="row"><button class="btn" data-act="close">Играть как гость</button></div></div></div>`;
+}
+function questionHTML(q) {
+  return `<div class="veil"><div class="modal acc-modal" role="dialog" aria-modal="true"><h2>${esc(q.title)}</h2><p>${esc(q.text)}</p>
+    <div class="opts">${q.options.map(([v, name, hint]) => `<button class="opt" data-act="answer" data-v="${v}"><b>${esc(name)}</b>${hint ? `<span>${esc(hint)}</span>` : ''}</button>`).join('')}</div></div></div>`;
+}
+/* Окно входа живёт мимо act(): перерисовка стёрла бы то, что игрок уже ввёл */
+async function accountAction(kind) {
+  const val = id => document.getElementById(id).value;
+  const say = text => { const p = document.getElementById('acc-msg'); if (p) p.textContent = text; };
+  say('Секунду…');
+  try {
+    await Cloud.signIn(kind, val('acc-email').trim(), val('acc-pass'));
+    say(kind === 'forgot' ? 'Если аккаунт с такой почтой есть, на неё отправлена ссылка для нового пароля. Проверьте и «Спам».' : 'Готово, загружаю прогресс…');
+  } catch (e) { say(Cloud.errorText(e)); }
+}
+Cloud.onStatus = () => { const p = document.getElementById('sync'); if (p) p.textContent = SYNC_TEXT[Cloud.status]; };
+/* Данные сменило облако или вход. Если другим стал сам забег, выходим в меню: доску на глазах не подменяем */
+Cloud.onData = (runChanged, note) => {
+  if (runChanged) {
+    if (note && UI.screen !== 'menu') Engine.fx.push({ type: 'thr', text: note });
+    UI.screen = 'menu'; UI.modal = null; UI.drop = null; UI.sel = null; UI.confirmNew = false;
+    if (!Engine.styleOpen(UI.menu.style)) UI.menu.style = 'coder';
+  }
+  render();
+};
 
 /* ================= Достижения ================= */
 function achievementsHTML() {
@@ -364,6 +408,8 @@ function screenEnd() {
 /* ================= Модальные окна ================= */
 function modalHTML() {
   const r = Engine.run;
+  if (Cloud.question) return questionHTML(Cloud.question);
+  if (UI.modal === 'acc') return accountHTML();
   if (r && r.pick && UI.screen !== 'menu') {
     const discard = r.pick.kind === 'discard';
     return `<div class="veil"><div class="modal" role="dialog" aria-modal="true"><h2>${discard ? 'Какую карту сбросить?' : 'Какую карту убрать из колоды навсегда?'}</h2>
@@ -464,8 +510,9 @@ const ACTIONS = {
     UI.screen = 'run'; UI.lastTour = '';
   },
   continue: () => { if (Engine.load()) { UI.screen = 'run'; UI.confirmNew = false; UI.lastTour = ''; } },
-  menu: () => { Engine.save(); UI.screen = 'menu'; UI.modal = null; },
-  modal: v => { UI.modal = v; }, close: () => { UI.modal = null; },
+  menu: () => { Engine.save(); UI.screen = 'menu'; UI.modal = null; Cloud.sync(); },
+  modal: v => { UI.modal = v; if (v === 'acc') Cloud.sdk().catch(() => {}); }, close: () => { UI.modal = null; },   // Firebase грузим заранее: иначе браузер заблокирует окно Google
+  answer: v => Cloud.question.done(v), signOut: () => { Cloud.signOut(); },
   event: v => Engine.resolveEvent(+v), closeEvent: () => Engine.closeEvent(), start: v => Engine.startStage(v),
   tab: v => { UI.keepScroll = false; Engine.setActive(+v); }, play: v => { UI.sel = null; Engine.playCard(+v); },
   select: v => {
@@ -497,11 +544,13 @@ document.addEventListener('click', e => {
   if (b.classList.contains('veil') && e.target !== b) return;
   act(b.dataset.act, b.dataset.v);
 });
+document.addEventListener('click', e => { const b = e.target.closest('[data-acc]'); if (b) accountAction(b.dataset.acc); });
+document.addEventListener('submit', e => { e.preventDefault(); accountAction('login'); });
 document.addEventListener('input', e => { if (e.target.id === 'seed') { e.target.value = e.target.value.replace(/\D/g, ''); UI.menu.seed = e.target.value; } });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && UI.modal) { act('close'); return; }
   if (e.key === 'Escape' && UI.drop) { act('dropMode'); return; }
-  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || UI.screen === 'menu' || UI.modal || !Engine.run || Engine.run.screen !== 'tour' || Engine.run.pick) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || UI.screen === 'menu' || UI.modal || Cloud.question || !Engine.run || Engine.run.screen !== 'tour' || Engine.run.pick) return;
   const digit = /^Digit(\d)$/.exec(e.code);
   if (digit) { const u = Engine.run.tour.hand[(+digit[1] + 9) % 10]; if (u !== undefined) act(UI.drop ? 'dropToggle' : 'play', u); return; }
   const map = { KeyA: ['tab', 0], KeyB: ['tab', 1], KeyC: ['tab', 2], KeyQ: ['type'], KeyW: ['think'], KeyS: ['submit'], KeyE: ['end'], KeyD: ['dropMode'], KeyP: ['push'] }[e.code];

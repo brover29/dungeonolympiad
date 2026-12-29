@@ -1,0 +1,14 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Каждый игрок читает и меняет только своё сохранение. Всё остальное закрыто
+    match /saves/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow create, update: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['rev', 'data', 'updatedAt'])
+        && request.resource.data.rev is int
+        && request.resource.data.data is string
+        && request.resource.data.data.size() < 200000;
+    }
+  }
+}

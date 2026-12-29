@@ -5,17 +5,24 @@
 'use strict';
 
 const Store = {
-  get(key, def) { try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : def; } catch (e) { return def; } },
-  set(key, val) { try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) { /* хранилище недоступно */ } },
-  del(key) { try { localStorage.removeItem(key); } catch (e) { /* хранилище недоступно */ } },
+  slot: '',            // чьи данные: '' — гость, ':uid' — аккаунт (переключает cloud.js)
+  onChange: null,      // cloud.js узнаёт отсюда, что прогресс изменился
+  get(key, def) { try { const v = localStorage.getItem(key + this.slot); return v ? JSON.parse(v) : def; } catch (e) { return def; } },
+  set(key, val) { try { localStorage.setItem(key + this.slot, JSON.stringify(val)); } catch (e) { /* хранилище недоступно */ } if (this.onChange) this.onChange(); },
+  del(key) { try { localStorage.removeItem(key + this.slot); } catch (e) { /* хранилище недоступно */ } if (this.onChange) this.onChange(); },
 };
 
 const Engine = {
   run: null,
   stages: [],
   fx: [],              // события для анимаций, интерфейс их вычитывает
-  ach: Store.get(META.achKey, {}),
-  total: Object.assign({ runs: 0, ac: 0, hits: 0, pushes: 0, styles: [] }, Store.get(META.totalKey, {})),
+  ach: {},
+  total: {},
+  /* Достижения и статистика: при запуске и когда cloud.js сменил данные */
+  loadProfile() {
+    this.ach = Store.get(META.achKey, {});
+    this.total = Object.assign({ runs: 0, ac: 0, hits: 0, pushes: 0, styles: [] }, Store.get(META.totalKey, {}));
+  },
 
   /* ================= Классы и накопительная статистика ================= */
   styleOpen(id) { const u = STYLES[id].unlock; return !u || !!this.ach[u]; },
@@ -622,3 +629,4 @@ const Engine = {
     this.fx.push({ type: 'confetti' }); this.finish('victory', this.stageDef().name + ' пройдена!');
   },
 };
+Engine.loadProfile();

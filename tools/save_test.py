@@ -14,7 +14,7 @@ CHROME = os.environ.get('CHROME', '/usr/bin/google-chrome')
 
 import subprocess, tempfile
 REV = sys.argv[1] if len(sys.argv) > 1 else 'HEAD'
-FILES = ['index.html', 'style.css', 'data.js', 'mechanics.js', 'engine.js', 'ui.js']
+FILES = [f for f in subprocess.check_output(['git', 'ls-tree', '--name-only', REV], cwd=ROOT, text=True).split() if f.endswith(('.html', '.css', '.js'))]
 with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
     for f in FILES:
         (Path(tmp) / f).write_bytes(subprocess.check_output(['git', 'show', f'{REV}:{f}'], cwd=ROOT))
