@@ -51,7 +51,7 @@ button:disabled { cursor: default; }
 .mark.pass span { transform: translateX(-100%); } .mark.art span { transform: translateX(-8px); }
 .thr-legend { display: none; } .thr-legend .pass { color: var(--red); } .thr-legend .skill { color: var(--blue-d); } .thr-legend .art { color: var(--amber); }
 .mark.hit span::before { content: "✓ "; }
-.thr-hidden { white-space: nowrap; color: var(--red); }
+.thr.secret { padding-bottom: 5px; } .secret .thr-legend { display: flex; gap: 18px; white-space: nowrap; }
 
 /* ---------- Тур ---------- */
 .s-tour { height: calc(100vh / var(--z, 1)); height: calc(100dvh / var(--z, 1)); display: flex; flex-direction: column; overflow: hidden; }
@@ -195,7 +195,7 @@ kbd { margin-left: auto; font: 11px var(--mono); border: 1px solid var(--line); 
 .phone .thr-score span { font-size: 12px; }
 .phone .thr-bar { height: 8px; }
 .phone .mark i { height: 14px; top: 1px; }
-.phone .thr-hidden { font-size: 12px; text-align: center; white-space: normal; max-width: 84px; line-height: 1.2; }
+.phone .secret .thr-legend { gap: 6px; }
 .phone .arena { grid-template-columns: minmax(0, 1fr); align-content: start; padding: 6px 8px; gap: 8px; }
 .phone .tab { flex: 1; justify-content: center; padding: 8px 4px; gap: 7px; font-size: 13px; }
 .phone .pts { font-size: 12px; }

@@ -90,10 +90,10 @@ const DIFFICULTIES = {
   hard:    { name: 'Хард',        olympiads: 7, mental: 95,  thr: 1.00, extraSuspects: 0, hiddenPass: false, scoreMul: 1.5,
              desc: 'Весь путь до IOI. 35 этапов, Менталка 95.' },
   realism: { name: 'Реализм IOI', olympiads: 7, mental: 90,  thr: 1.02, extraSuspects: 1, hiddenPass: true,  scoreMul: 2,
-             desc: 'Путь до IOI, проходной скрыт, подозреваемых тегов больше, Менталка 90.' },
+             desc: 'Путь до IOI, все пороги скрыты, подозреваемых тегов больше, Менталка 90.' },
 };
 const MODIFIERS = {
-  hidden:      { name: 'Скрытый порог',       desc: 'Проходной балл показывается как ???.', scoreMul: 0.15 },
+  hidden:      { name: 'Скрытые пороги',      desc: 'Проход, навык и артефакт показываются как ???. Итог узнаете только после этапа.', scoreMul: 0.15 },
   strict:      { name: 'Жёсткий чекер',       desc: 'TLE наносит на 5 урона больше.', scoreMul: 0.15 },
   competition: { name: 'Высокая конкуренция', desc: 'Все пороги выше на 7%.', scoreMul: 0.25 },
 };
@@ -321,7 +321,7 @@ const ARTIFACTS = {
   o3:       { name: '#pragma GCC optimize("O3")', icon: '⚡', desc: '45% шанс превратить TLE в AC при Submit. +10% к шансу пропихнуть.', mods: { tleSave: 0.45, push: 0.10 } },
   fastio:   { name: 'Шаблон Fast I/O', icon: '⏩', desc: 'Первая карта каждого тура дешевле на 1.', mods: { firstDiscount: 1 } },
   duck:     { name: 'Резиновая уточка', icon: '🦆', desc: 'Раз за тур блокирует урон от проваленного Submit.', mods: { blockFail: 1 } },
-  chat:     { name: 'Чат олимпиадников', icon: '💬', desc: 'Показывает скрытый порог с точностью ±20. Менталка после каждого этапа +3.', mods: { thrRange: 1, stageHeal: 3 } },
+  chat:     { name: 'Чат олимпиадников', icon: '💬', desc: 'Показывает скрытые пороги с точностью ±20. Менталка после каждого этапа +3.', mods: { thrRange: 1, stageHeal: 3 } },
   keyboard: { name: 'Механическая клавиатура', icon: '⌨️', desc: '+6 прогресса картам CODE.', mods: { codeProgress: 6 } },
   teambook: { name: 'Проверенный Тимбук', icon: '📘', desc: 'На старте тура: 1 тег задачи A раскрыт, +14 прогресса на ней.', mods: { taskAReveal: 1, taskAProgress: 14 } },
   headphones:{ name: 'Наушники с шумодавом', icon: '🎧', desc: 'Проваленный Submit бьёт на 3 слабее.', mods: { failDamage: -3 } },

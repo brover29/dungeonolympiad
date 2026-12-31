@@ -241,14 +241,14 @@ const relicRow = () => Engine.run.artifacts.length ? `<section class="relics"><h
 
 /* ================= Тур ================= */
 function thresholdBar() {
-  const r = Engine.run, s = r.stage, t = s.thr, total = Engine.totalScore(), max = s.tours.length * 300;
-  const official = s.kind === 'official', hidden = Engine.passHidden();
-  const mark = (v, cls, label, txt) => `<div class="mark ${cls} ${total >= v ? 'hit' : ''}" style="left:${v / max * 100}%"><i></i><span>${label} <b>${txt}</b></span></div>`;
-  return `<section class="thr"><div class="thr-score"><b>${total}</b><span>из ${max}${official ? ` · день ${s.day + 1}/${s.tours.length}` : ''}</span></div>
-    <div class="thr-bar"><i style="width:${total / max * 100}%"></i>
-      ${official && !hidden ? mark(t.pass, 'pass', 'Проход', t.pass) : ''}${mark(t.skill, 'skill', 'Навык', t.skill)}${mark(t.artifact, 'art', 'Артефакт', t.artifact)}</div>
-    <div class="thr-legend">${[official && !hidden ? ['pass', 'Проход', t.pass] : null, ['skill', 'Навык', t.skill], ['art', 'Артефакт', t.artifact]].filter(Boolean).map(([c, n, v]) => `<span class="${c}">${total >= v ? '✓ ' : ''}${n} <b>${v}</b></span>`).join('')}</div>
-    ${official && hidden ? `<div class="thr-hidden">Проход <b>${Engine.passLabel()}</b></div>` : ''}</section>`;
+  const r = Engine.run, s = r.stage, total = Engine.totalScore(), max = s.tours.length * 300;
+  const official = s.kind === 'official', hidden = Engine.thrHidden();
+  const list = [['pass', 'pass', 'Проход'], ['skill', 'skill', 'Навык'], ['artifact', 'art', 'Артефакт']].filter(([k]) => k !== 'pass' || official);
+  const hit = k => !hidden && total >= s.thr[k];                 // скрытый порог не отмечаем, даже если он пробит
+  const mark = ([k, cls, name]) => `<div class="mark ${cls} ${hit(k) ? 'hit' : ''}" style="left:${s.thr[k] / max * 100}%"><i></i><span>${name} <b>${s.thr[k]}</b></span></div>`;
+  return `<section class="thr ${hidden ? 'secret' : ''}"><div class="thr-score"><b>${total}</b><span>из ${max}${official ? ` · день ${s.day + 1}/${s.tours.length}` : ''}</span></div>
+    <div class="thr-bar"><i style="width:${total / max * 100}%"></i>${hidden ? '' : list.map(mark).join('')}</div>
+    <div class="thr-legend">${list.map(([k, cls, name]) => `<span class="${cls}">${hit(k) ? '✓ ' : ''}${name} <b>${Engine.thrLabel(k)}</b></span>`).join('')}</div></section>`;
 }
 function tagChips(task) {
   return task.suspects.map(t => {
@@ -340,10 +340,10 @@ function selectedCard() {
 
 /* ================= Перерыв между днями ================= */
 function screenBetween() {
-  const r = Engine.run, s = r.stage, sum = s.scores.reduce((a, b) => a + b, 0), hidden = Engine.passHidden(), left = s.thr.pass - sum;
+  const r = Engine.run, s = r.stage, sum = s.scores.reduce((a, b) => a + b, 0), hidden = Engine.thrHidden(), left = s.thr.pass - sum;
   return header() + `<main class="page"><section class="panel"><p class="kicker">Вечер после дня ${s.day + 1} из ${s.tours.length}</p>
     <h2>${s.scores[s.scores.length - 1]} баллов за день, всего ${sum}</h2>
-    <p>${hidden ? `Проходной: ${Engine.passLabel()}.` : left > 0 ? `До проходного (${s.thr.pass}) не хватает ${left}.` : `Проходной (${s.thr.pass}) уже набран.`} Навык: ${s.thr.skill}, артефакт: ${s.thr.artifact}.</p>
+    <p>${hidden ? `Проходной: ${Engine.thrLabel('pass')}.` : left > 0 ? `До проходного (${s.thr.pass}) не хватает ${left}.` : `Проходной (${s.thr.pass}) уже набран.`} Навык: ${Engine.thrLabel('skill')}, артефакт: ${Engine.thrLabel('artifact')}.</p>
     <div class="opts">
       <button class="opt" data-act="break" data-v="sleep"><b>Выспаться</b><span>+${META.sleepHeal} Менталки</span></button>
       <button class="opt" data-act="break" data-v="review"><b>Разбор полётов</b><span>Убрать проклятие или лишнюю карту из колоды</span></button>

@@ -148,15 +148,15 @@ const Engine = {
     r.stage.thr = computeThresholds(r, r.stageIdx, tours, f.thr, f.tier);
     this.startTour();
   },
-  /* Проходной балл с учётом скрытых режимов: число, диапазон или ??? */
-  passLabel() {
-    const r = this.run, p = r.stage.thr.pass;
-    if (!(DIFFICULTIES[r.mode].hiddenPass || r.mods.hidden)) return String(p);
+  /* Порог (pass, skill, artifact) с учётом скрытых режимов: число, диапазон или ??? */
+  thrLabel(key) {
+    const r = this.run, p = r.stage.thr[key];
+    if (!this.thrHidden()) return String(p);
     if (!modSum(r, 'thrRange')) return '???';
-    const c = p + (r.seed + r.stageIdx * 7) % 21 - 10;
+    const c = p + (r.seed + r.stageIdx * 7 + { pass: 0, skill: 5, artifact: 11 }[key]) % 21 - 10;
     return `${Math.max(1, c - 20)}–${c + 20}`;
   },
-  passHidden() { return DIFFICULTIES[this.run.mode].hiddenPass || !!this.run.mods.hidden; },
+  thrHidden() { return DIFFICULTIES[this.run.mode].hiddenPass || !!this.run.mods.hidden; },
 
   /* ================= Тур ================= */
   startTour() {
@@ -435,10 +435,11 @@ const Engine = {
     const now = this.totalScore(), was = now - gained, thr = this.run.stage.thr;
     const crossed = k => was < thr[k] && now >= thr[k];
     const s = this.run.stage;
-    if (s.kind === 'official' && s.day === s.tours.length - 1 && this.run.tour.turn === META.turnsPerTour && crossed('pass')) this.unlock('lastturn');
+    if (s.kind === 'official' && s.day === s.tours.length - 1 && this.run.tour.turn === META.turnsPerTour && crossed('pass')) s.lastTurnPass = true;   // достижение — в итогах этапа, чтобы не выдать скрытый порог
+    if (this.thrHidden()) return;
     if (crossed('artifact')) this.fx.push({ type: 'thr', text: 'Порог артефакта пробит!' }, { type: 'confetti' });
     else if (crossed('skill')) this.fx.push({ type: 'thr', text: 'Порог навыка пробит!' }, { type: 'confetti' });
-    else if (crossed('pass') && this.run.stage.kind === 'official' && !this.passHidden()) this.fx.push({ type: 'thr', text: 'Проходной набран!' });
+    else if (crossed('pass') && s.kind === 'official') this.fx.push({ type: 'thr', text: 'Проходной набран!' });
   },
 
   /* ---- Сброс карт из руки: бесплатно, но проклятия так не убрать ---- */
@@ -547,6 +548,7 @@ const Engine = {
     const medal = !official ? null : artifact ? 'gold' : skill ? 'silver' : 'bronze';
     if (official) {
       if (r.mental <= 15) this.unlock('edge');
+      if (s.lastTurnPass) this.unlock('lastturn');
       if (s.scores.length > 1 && s.scores[0] < s.thr.pass / s.scores.length * 0.75) this.unlock('comeback');
       if (def.olympiad === 'respa' && medal !== 'bronze') this.unlock('respa');
       if (['rayon', 'oblast', 'izho', 'ioi'].includes(def.olympiad)) this.unlock(def.olympiad);
