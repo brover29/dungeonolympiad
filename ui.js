@@ -60,7 +60,23 @@ function cardStats(id, up) {
   if (d.tier !== undefined) out.push(`Tier +${d.tier + up}`);
   if (d.progress) out.push(`+${Math.round(d.progress * (1 + 0.25 * up))} прогр.`);
   if (d.bugs) out.push(`<span class="bad">+${d.bugs} баг</span>`);
+  if (d.debug) out.push(`<span class="ok">−${d.debug >= 9 ? 'все' : d.debug + (d.type === 'DEBUG' ? up : 0)} баг</span>`);
   return out.join(' · ');
+}
+/* Награда «Улучшить»: что было и что станет */
+function upgradeDiff(id, up) {
+  const d = CARDS[id], rows = [], pr = (v, u) => '+' + Math.round(v * (1 + 0.25 * u));
+  const row = (name, f) => rows.push(`<div>${name} ${f(up)} → <b class="ok">${f(up + 1)}</b></div>`);
+  if (d.hypothesis) {
+    row('Если верна: Tier', u => `+${d.tier + d.hit.tier + u}`);
+    row('Прогресс', u => pr(d.hit.progress, u));
+  } else {
+    if (d.tier !== undefined) row('Tier', u => `+${d.tier + u}`);
+    if (d.progress) row('Прогресс', u => pr(d.progress, u));
+    if (d.tagBonus) row(`С #${d.tag}`, u => pr(d.progress + d.tagBonus.progress, u));
+  }
+  if (d.type === 'DEBUG') row('Убирает багов', u => d.debug + u);
+  return rows.join('');
 }
 /* Предпросмотр «База + Карта = Tier» без спойлеров: нераскрытый тег показан как «если» */
 function cardPreview(run, inst, task) {
@@ -111,6 +127,7 @@ function cardHTML(inst, o = {}) {
     <span class="cdesc">${cardBase(inst.id, up, o.play)}</span>
     ${o.play ? `<span class="cmini">${cardMini(run, inst, Engine.task())}</span>` : ''}
     ${o.play ? `<span class="cprev">${cardPreview(run, inst, Engine.task())}${held && d.held ? `<div><em>в руке ходов: ${held}</em></div>` : ''}</span>`
+             : o.diff ? `<span class="cprev">${upgradeDiff(inst.id, up)}</span>`
              : `<span class="cprev">${cardStats(inst.id, up)}${d.rar !== 'x' ? `<div class="rar r-${d.rar}">${RAR_NAMES[d.rar]}</div>` : ''}</span>`}
   </button>`;
 }
@@ -385,7 +402,7 @@ function screenReward() {
     ${canSkill ? `<h3>Награда за навык${w.skillPicks > 1 ? `: выберите ${w.skillPicks} разного вида` : ': выберите одну'}</h3>` : ''}
     ${free('tier') ? `<button class="opt wide" data-act="skillTier" ${r.tierCooldown ? 'disabled' : ''}><b>+1 Базовый Tier</b><span>${r.tierCooldown ? `Знания укладываются: станет доступно через этапов: ${r.tierCooldown}` : `Было ${r.base}, станет ${r.base + 1}. Потом ${META.tierCooldown} этапа недоступно.`}</span></button>` : ''}
     ${free('card') ? `<h4>Добавить карту в колоду</h4><div class="cards">${w.cards.map(id => cardHTML({ id, up: 0 }, { act: 'skillCard', v: id })).join('')}</div>` : ''}
-    ${free('upgrade') && w.upgrades.length ? `<h4>Улучшить карту: +25% прогресса и +1 Tier (отладке: +1 снятый баг)</h4><div class="cards">${w.upgrades.map(u => cardHTML(cardOf(r, u), { act: 'skillUp' })).join('')}</div>` : ''}
+    ${free('upgrade') && w.upgrades.length ? `<h4>Улучшить одну из этих карт</h4><div class="cards">${w.upgrades.map(u => cardHTML(cardOf(r, u), { act: 'skillUp', diff: true })).join('')}</div>` : ''}
     ${!w.artifactDone ? `<h3>Артефакт: выберите один</h3><div class="opts two">${w.artifacts.map(a => `<button class="opt" data-act="artifact" data-v="${a}"><b>${ARTIFACTS[a].icon} ${esc(ARTIFACTS[a].name)}</b><span>${esc(ARTIFACTS[a].desc)}</span></button>`).join('')}</div>` : ''}
     <div class="row"><button class="btn ${pending ? '' : 'primary'} big" data-act="nextStage">${pending ? 'Пропустить оставшееся' : 'Дальше'}</button></div>
   </section>${relicRow()}</main>`;

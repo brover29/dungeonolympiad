@@ -96,7 +96,8 @@ const Engine = {
   },
   heal(n) { this.run.mental = Math.max(0, Math.min(this.run.maxMental, this.run.mental + n)); },
   upgradeCard(c) { c.up++; if (c.up >= 2) this.unlock('polished'); },
-  upgradable() { return this.run.deck.filter(c => !['CURSE', 'STATE'].includes(CARDS[c.id].type) && !CARDS[c.id].global && c.up < META.maxUpgrade); },
+  /* «Откат» и так убирает все баги: улучшать в нём нечего */
+  upgradable() { return this.run.deck.filter(c => !(CARDS[c.id].debug >= 9) && !['CURSE', 'STATE'].includes(CARDS[c.id].type) && !CARDS[c.id].global && c.up < META.maxUpgrade); },
 
   /* ================= Подготовка к этапу и события ================= */
   resolveEvent(i) {
